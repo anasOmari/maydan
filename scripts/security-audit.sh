@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Maydan security audit (T27): dependency vulnerabilities + tracked
-# secrets. Exits non-zero if anything high/critical or secret-like is
-# found. Read-only: it never fixes, deletes, or prints secret values.
+# Maydan security audit (T27/T29): production runtime dependency
+# vulnerabilities (--omit=dev, per Anas decision 2026-12-28) + tracked
+# secrets. Exits non-zero if any non-excepted high/critical production
+# runtime vulnerability or secret-like pattern is found. Read-only.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 fail=0
@@ -21,12 +22,34 @@ else
   echo "OK: no secret-like patterns"
 fi
 
+# Approved devDependency exception (Anas 2026-12-28): prisma@6.19.3 CLI is a
+# devDependency pulled into --omit=dev audit only via @prisma/client's optional
+# peerDependency; Prisma 8 rewrite is explicitly deferred post-launch.
 for dir in api apps/web; do
-  echo "== npm audit (high+) in $dir =="
-  if (cd "$dir" && npm audit --audit-level=high); then
-    echo "OK: $dir no high/critical vulnerabilities"
+  echo "== npm audit --omit=dev (high+) in $dir =="
+  if (cd "$dir" && node -e "
+    const { spawnSync } = require('child_process');
+    const r = spawnSync('npm', ['audit', '--omit=dev', '--json'], { encoding: 'utf8' });
+    const data = JSON.parse(r.stdout || '{}');
+    const vulns = data.vulnerabilities || {};
+    const excepted = new Set(['prisma', '@prisma/config', 'deepmerge-ts', 'effect']);
+    const unexpected = [];
+    const skipped = [];
+    for (const [name, v] of Object.entries(vulns)) {
+      if (v.severity !== 'high' && v.severity !== 'critical') continue;
+      if (excepted.has(name)) skipped.push(name + '(' + v.severity + ')');
+      else unexpected.push(name + '(' + v.severity + ')');
+    }
+    if (skipped.length) console.log('Documented devDep exception (Anas 2026-12-28): ' + skipped.join(', '));
+    if (unexpected.length) {
+      console.error('FAIL: unexpected high/critical runtime vulns: ' + unexpected.join(', '));
+      process.exit(1);
+    }
+    console.log('OK: 0 non-excepted high/critical runtime vulnerabilities in $dir');
+  "); then
+    true
   else
-    echo "FAIL: $dir has high/critical vulnerabilities"; fail=1
+    fail=1
   fi
 done
 
