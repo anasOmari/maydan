@@ -1,2 +1,2 @@
-DONE taskId=T11
-TrustModule built and verified: POST /trust/reports created open report id=d3b22a16-acab-4cac-8b58-64806b8d7f10, POST/GET /trust/favorites saved and returned listing 565532ec-322f-4d28-acfc-ddb98065489b.
+DONE taskId=T12
+Flutter mobile app created at apps/mobile with Arabic RTL HomeScreen and Api.listings; flutter analyze (0 issues), flutter test (passed), flutter build web (Built build/web), and API /listings?section=farm verified (2 listings sorted by cheapest: 150, 200 JOD).
