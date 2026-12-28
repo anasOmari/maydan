@@ -37,4 +37,12 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: applica
 if [ "${code}" = 401 ]; then echo "OK: subscribe without token rejected -> ${code}"; else echo "FAIL: subscribe without token -> ${code} (expected 401)"; fail=1; fi
 code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/listings")"
 if [ "${code}" = 401 ]; then echo "OK: create listing without token rejected -> ${code}"; else echo "FAIL: create listing without token -> ${code} (expected 401)"; fail=1; fi
+# T57-T59: favorites / role assignment / KYC guards reject unauthenticated
+# calls (eligibility, banned and cap rules need auth+DB, covered by unit tests).
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/trust/favorites")"
+if [ "${code}" = 401 ]; then echo "OK: favorite without token rejected -> ${code}"; else echo "FAIL: favorite without token -> ${code} (expected 401)"; fail=1; fi
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"code":"merchant"}' "${base}/users/me/roles")"
+if [ "${code}" = 401 ]; then echo "OK: add role without token rejected -> ${code}"; else echo "FAIL: add role without token -> ${code} (expected 401)"; fail=1; fi
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/kyc/documents")"
+if [ "${code}" = 401 ]; then echo "OK: KYC submit without token rejected -> ${code}"; else echo "FAIL: KYC submit without token -> ${code} (expected 401)"; fail=1; fi
 [ "${fail}" = 0 ] && echo "OK: smoke passed (${base})" || { echo "FAIL: smoke"; exit 1; }
