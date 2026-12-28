@@ -1,21 +1,29 @@
 import '../../../core/api.dart';
+import '../domain/browse_filters.dart';
 import '../domain/browse_page.dart';
 
 /// Repository interface (DIP): presentation/application depend on this,
 /// never on the API directly. Repositories are the only layer calling Api.
 abstract interface class ListingsRepository {
-  Future<BrowsePage> browsePage(String section, int page);
+  Future<BrowsePage> browsePage(String section, int page, BrowseFilters filters);
 }
 
 class ApiListingsRepository implements ListingsRepository {
   const ApiListingsRepository();
 
   @override
-  Future<BrowsePage> browsePage(String section, int page) async {
+  Future<BrowsePage> browsePage(
+    String section,
+    int page,
+    BrowseFilters filters,
+  ) async {
     final json = await Api.listingsPage(
       section,
       page: page,
       limit: browsePageSize,
+      q: filters.q,
+      minPrice: filters.minPrice,
+      maxPrice: filters.maxPrice,
     );
     return BrowsePage.fromJson(json);
   }

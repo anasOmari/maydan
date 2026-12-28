@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/listings_repository.dart';
+import '../domain/browse_filters.dart';
 import '../domain/browse_page.dart';
 
 final listingsRepositoryProvider = Provider<ListingsRepository>(
@@ -18,29 +19,76 @@ final selectedSectionProvider =
   SelectedSectionNotifier.new,
 );
 
+
+/// Applied browse filters + last validation error. Draft field text
+/// stays in presentation controllers; only a valid apply commits new
+/// filters here, which rebuilds browse from page 1.
+class BrowseFiltersState {
+  final BrowseFilters filters;
+  final String? error;
+
+  const BrowseFiltersState({this.filters = BrowseFilters.empty, this.error});
+}
+
+class BrowseFiltersNotifier extends Notifier<BrowseFiltersState> {
+  @override
+  BrowseFiltersState build() => const BrowseFiltersState();
+
+  void applyInput({
+    required String searchText,
+    required String minPriceText,
+    required String maxPriceText,
+  }) {
+    final result = parseBrowseFilterInput(
+      searchText: searchText,
+      minPriceText: minPriceText,
+      maxPriceText: maxPriceText,
+    );
+    if (result.error != null) {
+      // Invalid input never commits; current results stay untouched.
+      state = BrowseFiltersState(filters: state.filters, error: result.error);
+      return;
+    }
+    state = BrowseFiltersState(filters: result.filters!);
+  }
+
+  void clear() => state = const BrowseFiltersState();
+}
+
+final browseFiltersProvider =
+    NotifierProvider<BrowseFiltersNotifier, BrowseFiltersState>(
+  BrowseFiltersNotifier.new,
+);
+
 /// Paginated listings of the selected section, cheapest first (server
-/// order). Switching section rebuilds from page 1; [loadMore] appends
-/// the next page without duplicates. A generation counter discards
-/// responses that arrive after a section switch or refresh.
+/// order). Switching section or applying search/price filters rebuilds
+/// from page 1; [loadMore] appends the next page under the same filters
+/// without duplicates. A generation counter discards responses that
+/// arrive after a section/filter switch or refresh.
 class BrowseListingsNotifier extends AsyncNotifier<BrowseListingsState> {
   int _generation = 0;
 
   @override
   Future<BrowseListingsState> build() async {
     final section = ref.watch(selectedSectionProvider);
+    // Only the committed filters refetch; a validation error must not.
+    final filters =
+        ref.watch(browseFiltersProvider.select((s) => s.filters));
     ++_generation; // invalidate any in-flight loadMore/refresh
-    final first =
-        await ref.watch(listingsRepositoryProvider).browsePage(section, 1);
+    final first = await ref
+        .watch(listingsRepositoryProvider)
+        .browsePage(section, 1, filters);
     return BrowseListingsState.fromPage(first);
   }
 
   Future<void> refresh() async {
     final section = ref.read(selectedSectionProvider);
+    final filters = ref.read(browseFiltersProvider).filters;
     final generation = ++_generation;
     state = const AsyncLoading();
     try {
       final first =
-          await ref.read(listingsRepositoryProvider).browsePage(section, 1);
+          await ref.read(listingsRepositoryProvider).browsePage(section, 1, filters);
       if (generation != _generation) return;
       state = AsyncData(BrowseListingsState.fromPage(first));
     } catch (error, stack) {
@@ -53,6 +101,7 @@ class BrowseListingsNotifier extends AsyncNotifier<BrowseListingsState> {
     final current = state.value;
     if (current == null || current.loadingMore || !current.hasMore) return;
     final section = ref.read(selectedSectionProvider);
+    final filters = ref.read(browseFiltersProvider).filters;
     final generation = _generation;
     state = AsyncData(
       current.copyWith(loadingMore: true, clearLoadMoreError: true),
@@ -60,7 +109,7 @@ class BrowseListingsNotifier extends AsyncNotifier<BrowseListingsState> {
     try {
       final next = await ref
           .read(listingsRepositoryProvider)
-          .browsePage(section, current.page + 1);
+          .browsePage(section, current.page + 1, filters);
       if (generation != _generation) return; // section switched mid-flight
       final seen = <String>{
         for (final item in current.items)

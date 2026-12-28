@@ -28,6 +28,10 @@ import {
   browsePageMeta,
   parseBrowsePagination,
 } from './browse-pagination.policy.js';
+import {
+  escapeBrowseSearchText,
+  parseBrowseFilters,
+} from './browse-filters.policy.js';
 
 const SECTIONS = ['tourism', 'farm', 'market'];
 const PRICE_UNITS: Record<string, string> = {
@@ -515,6 +519,7 @@ export class ListingsService {
 
   async browse(query: any) {
     const pagination = parseBrowsePagination(query);
+    const filters = parseBrowseFilters(query);
     const where: any = {
       status: ListingStatus.active,
       seller: { isActive: true },
@@ -533,6 +538,26 @@ export class ListingsService {
         throw new BadRequestException('المحافظة غير صالحة');
       }
       where.governorateId = query.governorateId;
+    }
+    if (filters.q !== undefined) {
+      // T45 text search over title + description, case-insensitive.
+      // Same where feeds count and findMany, so total/totalPages/hasMore
+      // are computed after search + price filters, active-only as before.
+      const needle = escapeBrowseSearchText(filters.q);
+      where.OR = [
+        { title: { contains: needle, mode: 'insensitive' } },
+        { description: { contains: needle, mode: 'insensitive' } },
+      ];
+    }
+    if (filters.minPrice !== undefined || filters.maxPrice !== undefined) {
+      where.price = {
+        ...(filters.minPrice !== undefined
+          ? { gte: filters.minPrice }
+          : {}),
+        ...(filters.maxPrice !== undefined
+          ? { lte: filters.maxPrice }
+          : {}),
+      };
     }
     const [total, items] = await Promise.all([
       this.prisma.listing.count({ where }),

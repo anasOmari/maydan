@@ -14,4 +14,7 @@ check "tourism listings public" 200 "/listings?section=tourism"
 check "market listings public" 200 "/listings?section=market"
 check "farm listings paginated" 200 "/listings?section=farm&page=1&limit=20"
 check "invalid pagination rejected" 400 "/listings?section=farm&limit=51"
+check "farm listings search + price range" 200 "/listings?section=farm&q=test&minPrice=0&maxPrice=1000"
+check "invalid price range rejected" 400 "/listings?section=farm&minPrice=200&maxPrice=100"
+check "invalid price rejected" 400 "/listings?section=farm&minPrice=-1"
 [ "${fail}" = 0 ] && echo "OK: smoke passed (${base})" || { echo "FAIL: smoke"; exit 1; }

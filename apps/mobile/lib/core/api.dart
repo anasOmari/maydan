@@ -90,16 +90,25 @@ class Api {
   }
 
   /// One page of browse results: {items, page, limit, total,
-  /// totalPages, hasMore}, cheapest first (server order).
+  /// totalPages, hasMore}, cheapest first (server order). Optional
+  /// T45 search text + price range narrow the same paginated browse.
   static Future<Map<String, dynamic>> listingsPage(
     String section, {
     required int page,
     required int limit,
+    String? q,
+    double? minPrice,
+    double? maxPrice,
   }) async {
+    String priceText(double value) =>
+        value == value.roundToDouble() ? '${value.toInt()}' : '$value';
     final uri = Uri.parse('$baseUrl/listings').replace(queryParameters: {
       'section': section,
       'page': '$page',
       'limit': '$limit',
+      if (q != null) 'q': q,
+      if (minPrice != null) 'minPrice': priceText(minPrice),
+      if (maxPrice != null) 'maxPrice': priceText(maxPrice),
     });
     final res = await http.get(uri);
     return _decode(res, 'Listings');

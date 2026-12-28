@@ -13,8 +13,52 @@ import '../../listings/presentation/listing_details_screen.dart';
 import '../../listings/presentation/widgets/listing_image.dart';
 import '../../publish_listing/presentation/publish_listing_screen.dart';
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  // Draft filter text only; committed filters live in Riverpod
+  // (browseFiltersProvider); app state stays in Riverpod.
+  final _search = TextEditingController();
+  final _minPrice = TextEditingController();
+  final _maxPrice = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    // Committed filters survive screen recreation; show them in fields.
+    final filters = ref.read(browseFiltersProvider).filters;
+    _search.text = filters.searchText;
+    _minPrice.text = filters.minPriceText;
+    _maxPrice.text = filters.maxPriceText;
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _minPrice.dispose();
+    _maxPrice.dispose();
+    super.dispose();
+  }
+
+  void _applyFilters() {
+    ref.read(browseFiltersProvider.notifier).applyInput(
+          searchText: _search.text,
+          minPriceText: _minPrice.text,
+          maxPriceText: _maxPrice.text,
+        );
+  }
+
+  void _clearFilters() {
+    _search.clear();
+    _minPrice.clear();
+    _maxPrice.clear();
+    ref.read(browseFiltersProvider.notifier).clear();
+  }
 
   Future<bool> _ensureLogin(BuildContext context, WidgetRef ref) async {
     if (ref.read(authProvider).loggedIn) return true;
@@ -74,9 +118,10 @@ class HomeScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final section = ref.watch(selectedSectionProvider);
     final listings = ref.watch(listingsProvider);
+    final filtersState = ref.watch(browseFiltersProvider);
     final loggedIn = ref.watch(authProvider).loggedIn;
     final meta = SectionMeta.of(section);
     return Scaffold(
@@ -142,6 +187,73 @@ class HomeScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _search,
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _applyFilters(),
+                  decoration: const InputDecoration(
+                    labelText: 'ابحث في الإعلانات',
+                    hintText: 'مثال: مسبح',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _minPrice,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'السعر من (د.أ)',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: TextField(
+                        controller: _maxPrice,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'السعر إلى (د.أ)',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (filtersState.error != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    filtersState.error!,
+                    style: TextStyle(
+                        color: Theme.of(context).colorScheme.error),
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    FilledButton(
+                      onPressed: _applyFilters,
+                      child: const Text('طبّق البحث والفلترة'),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    TextButton(
+                      onPressed: _clearFilters,
+                      child: const Text('مسح'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
           Expanded(
             child: listings.when(
               loading: () =>
@@ -164,8 +276,9 @@ class HomeScreen extends ConsumerWidget {
                 final items = browse.items;
                 if (items.isEmpty && !browse.hasMore) {
                   return Center(
-                      child:
-                          Text('لا توجد إعلانات بعد في قسم ${meta.label}'));
+                      child: Text(filtersState.filters.isActive
+                          ? 'لا توجد نتائج مطابقة للبحث أو نطاق السعر'
+                          : 'لا توجد إعلانات بعد في قسم ${meta.label}'));
                 }
                 return ListView.builder(
                   itemCount: items.length + 1,
