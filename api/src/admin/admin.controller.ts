@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard.js';
 import { AdminService } from './admin.service.js';
 
@@ -6,6 +6,20 @@ import { AdminService } from './admin.service.js';
 @UseGuards(AuthGuard)
 export class AdminController {
   constructor(private admin: AdminService) {}
+
+  @Get('audit-logs')
+  auditLogs(
+    @Req() req: any,
+    @Query('entity') entity?: string,
+    @Query('action') action?: string,
+    @Query('adminId') adminId?: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+  ) {
+    return this.admin.auditLogs(req.user.sub, {
+      entity, action, adminId, limit, offset,
+    });
+  }
 
   @Post('bookings/expire-stale')
   expireStalePendingBookings(@Req() req: any) {

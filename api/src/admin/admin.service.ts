@@ -22,6 +22,11 @@ import {
 } from '../listings/suspicious-price.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
+  auditLogPage,
+  auditLogWhere,
+  type AuditLogQuery,
+} from './audit-log.policy.js';
+import {
   AUTO_SUSPEND_CONFIRMED_REPORTS_THRESHOLD,
   countDistinctReporters,
   REPORT_STATUS,
@@ -1046,5 +1051,26 @@ export class AdminService {
       stolenPhotoOfId: listing.stolenPhotoOfId,
       flaggedCount: flaggedImages.length,
     };
+  }
+
+  /**
+   * T74: read the admin audit trail. Rows were written by every admin
+   * action but unreadable; admin-only, filtered, newest first, page
+   * capped by policy so one call cannot dump the whole table.
+   */
+  async auditLogs(adminId: string, query: AuditLogQuery = {}) {
+    await this.requireAdmin(adminId);
+    const where = auditLogWhere(query);
+    const { limit, offset } = auditLogPage(query);
+    const [items, total] = await Promise.all([
+      this.prisma.adminAuditLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        skip: offset,
+      }),
+      this.prisma.adminAuditLog.count({ where }),
+    ]);
+    return { items, total, limit, offset };
   }
 }

@@ -15,6 +15,7 @@ import {
 } from '../core/contact-leak.policy.js';
 import { normalizeArabicText } from '../core/arabic-text.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { resolveImageExt } from './image-content.policy.js';
 import {
   isAtListingDailyLimit,
   LISTING_DESCRIPTION_TOO_LONG_MESSAGE_AR,
@@ -58,11 +59,6 @@ const DEFAULT_CATEGORY_NAMES: Record<string, string> = {
   tourism: 'رحلات سياحية',
   farm: 'مزارع وشاليهات',
   market: 'منتجات عامة',
-};
-const ALLOWED_MIME_EXT: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
 };
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -422,27 +418,9 @@ export class ListingsService {
     if (!file || !file.buffer || file.buffer.length === 0) {
       throw new BadRequestException('Image file is required');
     }
-    let ext = ALLOWED_MIME_EXT[file.mimetype];
-    if (!ext && file.mimetype === 'application/octet-stream') {
-      const b = file.buffer;
-      if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
-        ext = 'jpg';
-      } else if (
-        b.length >= 4 &&
-        b[0] === 0x89 &&
-        b[1] === 0x50 &&
-        b[2] === 0x4e &&
-        b[3] === 0x47
-      ) {
-        ext = 'png';
-      } else if (
-        b.length >= 12 &&
-        b.subarray(0, 4).toString('ascii') === 'RIFF' &&
-        b.subarray(8, 12).toString('ascii') === 'WEBP'
-      ) {
-        ext = 'webp';
-      }
-    }
+    // T73: declared MIME is attacker-controlled; the bytes must sniff
+    // as JPEG/PNG/WebP and match the declared type before any write.
+    const ext = resolveImageExt(file.mimetype, file.buffer);
     if (!ext) {
       throw new BadRequestException('Only JPEG, PNG, and WebP images are allowed');
     }
