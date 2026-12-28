@@ -1,27 +1,30 @@
-DONE taskId=T35
-Result: Paid booking cancellation policy (100% >72h, 50% 24-72h, 0% <24h) implemented cleanly on existing Prisma models (`Booking.startDate`, `Payment`, `Refund`, `Payout`) with pure domain calculator (`cancellation.calculator.ts`), `GET /bookings/:id/cancel-preview` + hardened `POST /bookings/:id/cancel` (exact `refund + providerReleased = escrow` invariant, repeat/completed idempotency, strict 401/403), and Flutter `MyBookingsScreen` showing backend refund preview before confirming and recorded refund after cancelling (Feature-First + Riverpod, zero hardcoded policy numbers in presentation). All builds, tests, security audit, and quality gate checks passed. No live deployment or real payment claimed.
+DONE taskId=T36
+Result: Admin reports moderation queue & 3-confirmed-report auto-suspend implemented cleanly on existing Prisma models (`Report`, `ListingStatus.shadow_hold`, `AdminAuditLog`) with zero duplicate models: `GET /admin/reports/open`, `POST /admin/reports/:id/resolve` (`confirm`/`dismiss`), pure domain threshold (`AUTO_SUSPEND_CONFIRMED_REPORTS_THRESHOLD = 3` in `moderation.policy.ts`), strict 401/403 authz, idempotency on already-resolved reports, and Arabic RTL open reports queue in `apps/web/src/app/admin/page.tsx`. All builds, tests, security audit, and quality gate checks passed. No live deployment or real payment claimed.
 
-## Step 1: Audit of Existing Schema & T18 Path
-- **Already existed in `api/prisma/schema.prisma` (reused with zero duplicate models):**
-  - `Booking.startDate` (`DateTime? @db.Timestamptz`) — sufficient for remaining-hours calculation.
-  - `Payment` (`amount`, `escrowAmount`, `status`), `Refund` (`bookingId`, `amount`, `reason`, `status`), and `Payout` (`userId`, `bookingId`, `amount`, `kind`, `status`) — auditable ledger tables.
-- **Gaps fixed from T18:**
-  1. T18 computed `refundAmount` from `totalAmount` while `sellerShare` came from `escrowAmount`, breaking the `refund + released = escrow` invariant; fixed in `api/src/bookings/cancellation.calculator.ts` so both derive from `escrowAmount`.
-  2. T18 set `status: 'refunded'` on 100% instead of `cancelled`, and threw `400` instead of `403` for non-owners; fixed (`403 ForbiddenException` for non-owner, `404 NotFoundException` if missing, `401 Unauthorized` without token, `status: 'cancelled'` on cancel).
-  3. Added `GET /bookings/:id/cancel-preview` and removed hardcoded 100%/50%/72h/24h text from Flutter `MyBookingsScreen` so presentation shows backend-computed preview before confirming and recorded `Refund` sum after cancelling.
+## Step 1: Audit of Existing Schema & Code
+- **Already existed in `api/prisma/schema.prisma` (reused with zero schema duplication):**
+  - `Report` (`id`, `reporterId`, `listingId`, `targetUserId`, `reason`, `details`, `status` default `"open"`, `createdAt`).
+  - `ListingStatus.shadow_hold` (used for suspension; `ListingsService.browse` filters `status: active`, so `shadow_hold` hides the listing from browse/comparison without deleting it).
+  - `AdminAuditLog` (`adminId`, `action`, `entity`, `entityId`, `details`, `createdAt`).
+- **Gaps fixed:**
+  1. `AdminService.requireAdmin` previously threw `400 BadRequestException`; upgraded to **`403 ForbiddenException`** for strict authz.
+  2. Added `api/src/admin/moderation.policy.ts` (single domain constant `AUTO_SUSPEND_CONFIRMED_REPORTS_THRESHOLD = 3`, never in presentation), `GET /admin/reports/open`, and `POST /admin/reports/:id/resolve`.
+  3. Extended `apps/web/src/app/admin/page.tsx` (with domain types/labels in `apps/web/src/app/admin/admin.domain.ts`) to show the open reports queue, backend `confirmedReportsCount`, confirm/dismiss actions, and auto-suspend feedback in Arabic RTL with loading/empty/error states.
 
-## Step 4: Verified Real Numbers & Security Tests (`api/src/bookings/cancellation.spec.ts`)
-Tested on **180.00 JOD** held in escrow across all 3 tiers:
-- **>72h (96h before start):** `refundPercent = 100`, `refundAmount = 180.00 JOD` (`Refund` row), `providerReleasedAmount = 0.00 JOD`, `180 + 0 = 180`, status = `cancelled`.
-- **24–72h (48h before start):** `refundPercent = 50`, `refundAmount = 90.00 JOD` (`Refund` row), `providerReleasedAmount = 90.00 JOD` (`Payout` `cancellation_compensation`), `90 + 90 = 180`, status = `cancelled`.
-- **<24h (12h before start):** `refundPercent = 0`, `refundAmount = 0.00 JOD` (0 `Refund` rows), `providerReleasedAmount = 180.00 JOD` (`Payout` `cancellation_compensation`), `0 + 180 = 180`, status = `cancelled`.
-- **Idempotency:** Repeat cancel on already-cancelled booking and cancel on `completed` booking both throw `BadRequestException` with **0** duplicate `Refund`/`Payout` rows.
-- **Authz:** **401** verified via `supertest` without token on `GET /bookings/:id/cancel-preview` and `POST /bookings/:id/cancel`; **403** verified for non-owner on both.
+## Step 4: Verified Real Numbers & Security Tests (`api/src/admin/moderation.spec.ts`)
+- One active listing reported by 4 users (`r-1`, `r-2`, `r-3`, `r-4`):
+  - `r-4` dismissed → `confirmedReportsCount = 0`, `autoSuspended = false`, `ListingsService.browse()` returns **1** listing.
+  - `r-1` confirmed → `confirmedReportsCount = 1`, `autoSuspended = false`, `browse()` returns **1** listing.
+  - `r-2` confirmed → `confirmedReportsCount = 2`, `autoSuspended = false`, `browse()` returns **1** listing.
+  - Repeat confirm on `r-1` → rejected (`BadRequestException`), `confirmedReportsCount` stays **2**, **0** duplicate audit log entries.
+  - `r-3` confirmed → `confirmedReportsCount = 3`, `autoSuspended = true`, `listingStatus = "shadow_hold"`, `browse()` returns **0** listings (listing remains in DB, not deleted).
+  - `AdminAuditLog` holds **3** `report.confirm` entries (+ `report.dismiss` + `listing.auto_suspended`).
+- **403 Forbidden** verified for non-admin on `openReports` and `resolveReport`; **401 Unauthorized** verified via HTTP `supertest` without Bearer token on `GET /admin/reports/open` and `POST /admin/reports/:id/resolve`.
 
 ## Build & Test Evidence
-- `api`: `npm run build` OK; `npm test` OK (**6 test files, 15 tests passed**).
+- `api`: `npm run build` OK; `npm test` OK (**7 test files, 17 tests passed**).
 - `apps/web`: `npm run build` OK (Next.js 16.5.3, routes `/`, `/_not-found`, `/admin`).
-- `apps/mobile`: `flutter analyze` OK (`No issues found!`); `flutter test` OK (**4 tests passed**, including `my_bookings_cancel_test.dart`); `flutter build web` OK (**112.1s**).
+- `apps/mobile`: `flutter analyze` OK (`No issues found!`); `flutter test` OK (**4 tests passed**); `flutter build web` OK (**56.1s**).
 
 ## Quality Gate Evidence
 - `grep -rn "setState" lib/features`: `OK: no setState`

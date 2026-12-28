@@ -20,4 +20,18 @@ export class AdminController {
   ) {
     return this.admin.setListingStatus(req.user.sub, id, body.status);
   }
+
+  @Get('reports/open')
+  openReports(@Req() req: any) {
+    return this.admin.openReports(req.user.sub);
+  }
+
+  @Post('reports/:id/resolve')
+  resolveReport(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() body: { decision: string },
+  ) {
+    return this.admin.resolveReport(req.user.sub, id, body?.decision);
+  }
 }
