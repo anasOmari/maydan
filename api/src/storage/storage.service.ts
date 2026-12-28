@@ -47,6 +47,15 @@ export class StorageService {
     return (process.env.SUPABASE_STORAGE_BUCKET ?? 'listing-images').trim();
   }
 
+  private get publicBaseUrl(): string {
+    const cdn = (process.env.SUPABASE_CDN_URL ?? '').trim().replace(/\/+$/, '');
+    return cdn || this.supabaseUrl;
+  }
+
+  publicUrlForObject(objectPath: string): string {
+    return `${this.publicBaseUrl}/storage/v1/object/public/${encodeURIComponent(this.bucket)}/${objectPath}`;
+  }
+
   get isSupabaseConfigured(): boolean {
     return Boolean(this.supabaseUrl && this.serviceRoleKey && this.bucket);
   }
@@ -93,7 +102,7 @@ export class StorageService {
       throw new InternalServerErrorException('Failed to store listing image');
     }
 
-    const publicUrl = `${this.supabaseUrl}/storage/v1/object/public/${encodeURIComponent(this.bucket)}/${objectPath}`;
+    const publicUrl = this.publicUrlForObject(objectPath);
     return { url: publicUrl, provider: 'supabase' };
   }
 }
