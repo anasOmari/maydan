@@ -30,6 +30,7 @@ import {
   parseBrowsePagination,
 } from './browse-pagination.policy.js';
 import {
+  browseOrderBy,
   escapeBrowseSearchText,
   parseBrowseFilters,
 } from './browse-filters.policy.js';
@@ -538,7 +539,12 @@ export class ListingsService {
     const filters = parseBrowseFilters(query);
     const where: any = {
       status: ListingStatus.active,
-      seller: { isActive: true },
+      // T47 trust filter: verifiedOnly narrows the same seller relation
+      // to KYC-verified sellers; banned (inactive) sellers stay excluded
+      // in every mode, and the same where feeds count + findMany.
+      seller: filters.verifiedOnly
+        ? { isActive: true, kycStatus: 'verified' }
+        : { isActive: true },
     };
     if (query?.section !== undefined) {
       if (!SECTIONS.includes(query.section)) {
@@ -595,13 +601,10 @@ export class ListingsService {
       this.prisma.listing.count({ where }),
       this.prisma.listing.findMany({
         where,
-        // Cheapest first (comparison hub); createdAt+id tie-breaks make the
-        // order deterministic so pages never repeat or skip equal prices.
-        orderBy: [
-          { price: 'asc' },
-          { createdAt: 'asc' },
-          { id: 'asc' },
-        ],
+        // T47: default cheapest-first (comparison hub, unchanged);
+        // explicit newest/price_desc only via the policy allowlist,
+        // always with deterministic id tie-breaks across pages.
+        orderBy: browseOrderBy(filters.sort),
         skip: pagination.skip,
         take: pagination.limit,
         include: { governorate: true, images: { orderBy: { sort: 'asc' } } },

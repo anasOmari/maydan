@@ -56,6 +56,49 @@ void main() {
       expect(reversed.error, contains('الحد الأدنى أكبر'));
     });
 
+    test('defaults are cheapest-first and not verified-only (T47)', () {
+      expect(BrowseFilters.empty.sort, BrowseSort.cheapest);
+      expect(BrowseFilters.empty.verifiedOnly, isFalse);
+      expect(BrowseFilters.empty.isActive, isFalse);
+      expect(BrowseSort.cheapest.queryValue, 'cheapest');
+      expect(BrowseSort.cheapest.label, 'الأرخص أولًا');
+      expect(BrowseSort.newest.queryValue, 'newest');
+      expect(BrowseSort.newest.label, 'الأحدث');
+      expect(BrowseSort.priceDesc.queryValue, 'price_desc');
+      expect(BrowseSort.priceDesc.label, 'الأعلى سعرًا');
+      expect(browseVerifiedOnlyLabel, 'بائع موثّق فقط');
+    });
+
+    test('sort and verifiedOnly carry through parsing and equality', () {
+      final result = parseBrowseFilterInput(
+        searchText: 'مسبح',
+        minPriceText: '',
+        maxPriceText: '',
+        sort: BrowseSort.newest,
+        verifiedOnly: true,
+      );
+      expect(result.error, isNull);
+      expect(result.filters!.sort, BrowseSort.newest);
+      expect(result.filters!.verifiedOnly, isTrue);
+      expect(result.filters!.isActive, isTrue);
+      expect(
+        result.filters,
+        const BrowseFilters(
+          q: 'مسبح',
+          sort: BrowseSort.newest,
+          verifiedOnly: true,
+        ),
+      );
+      expect(
+        result.filters!.copyWith(sort: BrowseSort.priceDesc).sort,
+        BrowseSort.priceDesc,
+      );
+      expect(
+        result.filters,
+        isNot(const BrowseFilters(q: 'مسبح', verifiedOnly: true)),
+      );
+    });
+
     test('equal bounds are valid and filters compare by value', () {
       final a = parseBrowseFilterInput(
         searchText: 'مسبح',

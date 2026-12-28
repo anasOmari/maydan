@@ -5,16 +5,55 @@
 const int browseSearchMaxLength = 100;
 const double browseMaxPrice = 99999999.99;
 
+/// T47 sort options. Default is cheapest-first (comparison hub rule);
+/// only an explicit user choice reorders. Query values + Arabic labels
+/// live in domain so presentation only renders them.
+enum BrowseSort {
+  cheapest('cheapest', 'الأرخص أولًا'),
+  newest('newest', 'الأحدث'),
+  priceDesc('price_desc', 'الأعلى سعرًا');
+
+  const BrowseSort(this.queryValue, this.label);
+  final String queryValue;
+  final String label;
+}
+
+/// T47 trust filter label (domain, not presentation).
+const String browseVerifiedOnlyLabel = 'بائع موثّق فقط';
+
 class BrowseFilters {
   final String? q;
   final double? minPrice;
   final double? maxPrice;
+  final BrowseSort sort;
+  final bool verifiedOnly;
 
-  const BrowseFilters({this.q, this.minPrice, this.maxPrice});
+  const BrowseFilters({
+    this.q,
+    this.minPrice,
+    this.maxPrice,
+    this.sort = BrowseSort.cheapest,
+    this.verifiedOnly = false,
+  });
 
   static const BrowseFilters empty = BrowseFilters();
 
-  bool get isActive => q != null || minPrice != null || maxPrice != null;
+  bool get isActive =>
+      q != null ||
+      minPrice != null ||
+      maxPrice != null ||
+      sort != BrowseSort.cheapest ||
+      verifiedOnly;
+
+  BrowseFilters copyWith({BrowseSort? sort, bool? verifiedOnly}) {
+    return BrowseFilters(
+      q: q,
+      minPrice: minPrice,
+      maxPrice: maxPrice,
+      sort: sort ?? this.sort,
+      verifiedOnly: verifiedOnly ?? this.verifiedOnly,
+    );
+  }
 
   String get searchText => q ?? '';
   String get minPriceText => _priceText(minPrice);
@@ -30,10 +69,12 @@ class BrowseFilters {
       other is BrowseFilters &&
       other.q == q &&
       other.minPrice == minPrice &&
-      other.maxPrice == maxPrice;
+      other.maxPrice == maxPrice &&
+      other.sort == sort &&
+      other.verifiedOnly == verifiedOnly;
 
   @override
-  int get hashCode => Object.hash(q, minPrice, maxPrice);
+  int get hashCode => Object.hash(q, minPrice, maxPrice, sort, verifiedOnly);
 }
 
 /// Result of parsing raw filter field text: either [filters] to apply or
@@ -60,6 +101,8 @@ BrowseFilterInput parseBrowseFilterInput({
   required String searchText,
   required String minPriceText,
   required String maxPriceText,
+  BrowseSort sort = BrowseSort.cheapest,
+  bool verifiedOnly = false,
 }) {
   final q = searchText.trim();
   if (q.length > browseSearchMaxLength) {
@@ -91,6 +134,8 @@ BrowseFilterInput parseBrowseFilterInput({
       q: q.isEmpty ? null : q,
       minPrice: minPrice,
       maxPrice: maxPrice,
+      sort: sort,
+      verifiedOnly: verifiedOnly,
     ),
   );
 }

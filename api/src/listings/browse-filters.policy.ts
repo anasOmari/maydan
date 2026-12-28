@@ -21,6 +21,53 @@ export interface BrowseFilters {
   q?: string;
   minPrice?: number;
   maxPrice?: number;
+  sort: BrowseSort;
+  verifiedOnly: boolean;
+}
+
+/**
+ * T47 sort + trust filter. The comparison hub default is cheapest-first
+ * and never changes implicitly: only an explicit allowlisted `sort`
+ * value reorders, and only explicit `verifiedOnly=true` narrows to
+ * sellers whose KYC is verified (User.kycStatus, not Listing.isVerified).
+ */
+export type BrowseSort = 'cheapest' | 'newest' | 'price_desc';
+export const BROWSE_DEFAULT_SORT: BrowseSort = 'cheapest';
+export const BROWSE_SORT_MESSAGE_AR =
+  'ترتيب الفرز غير صالح: الخيارات هي الأرخص أولًا أو الأحدث أو الأعلى سعرًا';
+export const BROWSE_VERIFIED_MESSAGE_AR =
+  'فلتر البائع الموثّق غير صالح';
+
+function parseBrowseSort(value: unknown): BrowseSort {
+  if (value === undefined || value === 'cheapest') return 'cheapest';
+  if (value === 'newest' || value === 'price_desc') return value;
+  // Arrays/objects/numbers/empty/case variants: strict allowlist only,
+  // never pass raw query input into orderBy.
+  throw new BadRequestException(BROWSE_SORT_MESSAGE_AR);
+}
+
+function parseVerifiedOnly(value: unknown): boolean {
+  if (value === undefined || value === false || value === 'false') {
+    return false;
+  }
+  if (value === true || value === 'true') return true;
+  throw new BadRequestException(BROWSE_VERIFIED_MESSAGE_AR);
+}
+
+/**
+ * Deterministic order for every sort: tie-breaks end in id so equal
+ * prices / equal timestamps never repeat or vanish across pages.
+ * Default (cheapest) is byte-identical to the T44 ordering.
+ */
+export function browseOrderBy(sort: BrowseSort): any[] {
+  switch (sort) {
+    case 'newest':
+      return [{ createdAt: 'desc' }, { id: 'desc' }];
+    case 'price_desc':
+      return [{ price: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }];
+    default:
+      return [{ price: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }];
+  }
 }
 
 function parseSearchText(value: unknown): string | undefined {
@@ -71,7 +118,13 @@ export function parseBrowseFilters(query: any): BrowseFilters {
   if (minPrice !== undefined && maxPrice !== undefined && minPrice > maxPrice) {
     throw new BadRequestException(BROWSE_PRICE_RANGE_MESSAGE_AR);
   }
-  return { q, minPrice, maxPrice };
+  return {
+    q,
+    minPrice,
+    maxPrice,
+    sort: parseBrowseSort(query?.sort),
+    verifiedOnly: parseVerifiedOnly(query?.verifiedOnly),
+  };
 }
 
 /**

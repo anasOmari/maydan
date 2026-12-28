@@ -247,11 +247,15 @@ describe('Browse search + price filter (T45)', () => {
       q: 'مسبح',
       minPrice: 10.5,
       maxPrice: undefined,
+      sort: 'cheapest',
+      verifiedOnly: false,
     });
     expect(parseBrowseFilters({})).toEqual({
       q: undefined,
       minPrice: undefined,
       maxPrice: undefined,
+      sort: 'cheapest',
+      verifiedOnly: false,
     });
     expect(
       parseBrowseFilters({ q: 'ا'.repeat(BROWSE_Q_MAX_LENGTH) }).q,

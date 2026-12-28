@@ -24,6 +24,10 @@ class ApiListingsRepository implements ListingsRepository {
       q: filters.q,
       minPrice: filters.minPrice,
       maxPrice: filters.maxPrice,
+      sort: filters.sort == BrowseSort.cheapest
+          ? null
+          : filters.sort.queryValue,
+      verifiedOnly: filters.verifiedOnly,
     );
     return BrowsePage.fromJson(json);
   }

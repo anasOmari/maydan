@@ -19,4 +19,8 @@ check "invalid price range rejected" 400 "/listings?section=farm&minPrice=200&ma
 check "invalid price rejected" 400 "/listings?section=farm&minPrice=-1"
 # q=احمد (percent-encoded): Arabic-normalized search endpoint accepts it
 check "arabic normalized search" 200 "/listings?section=farm&q=%D8%A7%D8%AD%D9%85%D8%AF"
+check "browse newest + verified only" 200 "/listings?section=farm&sort=newest&verifiedOnly=true"
+check "browse highest price" 200 "/listings?section=farm&sort=price_desc"
+check "invalid sort rejected" 400 "/listings?section=farm&sort=price_asc"
+check "invalid verifiedOnly rejected" 400 "/listings?section=farm&verifiedOnly=yes"
 [ "${fail}" = 0 ] && echo "OK: smoke passed (${base})" || { echo "FAIL: smoke"; exit 1; }

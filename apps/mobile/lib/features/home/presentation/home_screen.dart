@@ -8,6 +8,7 @@ import '../../bookings/presentation/my_bookings_screen.dart';
 import '../../delegate_tasks/presentation/delegate_tasks_screen.dart';
 import '../../kyc/presentation/kyc_screen.dart';
 import '../../listings/application/listings_providers.dart';
+import '../../listings/domain/browse_filters.dart';
 import '../../listings/domain/section_meta.dart';
 import '../../listings/presentation/listing_details_screen.dart';
 import '../../listings/presentation/widgets/listing_image.dart';
@@ -237,6 +238,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ],
                 const SizedBox(height: AppSpacing.sm),
+                // T47 sort + trust filter: labels/values from domain,
+                // state in Riverpod; presentation only renders + calls.
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  children: [
+                    for (final sort in BrowseSort.values)
+                      ChoiceChip(
+                        label: Text(sort.label),
+                        selected: filtersState.filters.sort == sort,
+                        onSelected: (_) => ref
+                            .read(browseFiltersProvider.notifier)
+                            .setSort(sort),
+                      ),
+                  ],
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(browseVerifiedOnlyLabel),
+                  value: filtersState.filters.verifiedOnly,
+                  onChanged: (value) => ref
+                      .read(browseFiltersProvider.notifier)
+                      .setVerifiedOnly(value),
+                ),
                 Row(
                   children: [
                     FilledButton(
@@ -277,7 +301,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 if (items.isEmpty && !browse.hasMore) {
                   return Center(
                       child: Text(filtersState.filters.isActive
-                          ? 'لا توجد نتائج مطابقة للبحث أو نطاق السعر'
+                          ? 'لا توجد نتائج مطابقة للبحث أو الفلاتر'
                           : 'لا توجد إعلانات بعد في قسم ${meta.label}'));
                 }
                 return ListView.builder(

@@ -91,7 +91,8 @@ class Api {
 
   /// One page of browse results: {items, page, limit, total,
   /// totalPages, hasMore}, cheapest first (server order). Optional
-  /// T45 search text + price range narrow the same paginated browse.
+  /// T45 search text + price range and T47 sort/verified-only narrow
+  /// the same paginated browse; default order is cheapest-first.
   static Future<Map<String, dynamic>> listingsPage(
     String section, {
     required int page,
@@ -99,6 +100,8 @@ class Api {
     String? q,
     double? minPrice,
     double? maxPrice,
+    String? sort,
+    bool verifiedOnly = false,
   }) async {
     String priceText(double value) =>
         value == value.roundToDouble() ? '${value.toInt()}' : '$value';
@@ -109,6 +112,10 @@ class Api {
       if (q != null) 'q': q,
       if (minPrice != null) 'minPrice': priceText(minPrice),
       if (maxPrice != null) 'maxPrice': priceText(maxPrice),
+      // T47: default cheapest-first request stays byte-identical;
+      // sort is sent only for an explicit non-default choice.
+      if (sort != null) 'sort': sort,
+      if (verifiedOnly) 'verifiedOnly': 'true',
     });
     final res = await http.get(uri);
     return _decode(res, 'Listings');

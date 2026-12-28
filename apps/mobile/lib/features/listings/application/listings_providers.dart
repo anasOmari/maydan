@@ -43,6 +43,9 @@ class BrowseFiltersNotifier extends Notifier<BrowseFiltersState> {
       searchText: searchText,
       minPriceText: minPriceText,
       maxPriceText: maxPriceText,
+      // Applying search/price never resets the chosen sort/trust filter.
+      sort: state.filters.sort,
+      verifiedOnly: state.filters.verifiedOnly,
     );
     if (result.error != null) {
       // Invalid input never commits; current results stay untouched.
@@ -50,6 +53,18 @@ class BrowseFiltersNotifier extends Notifier<BrowseFiltersState> {
       return;
     }
     state = BrowseFiltersState(filters: result.filters!);
+  }
+
+  /// T47: explicit sort choice commits immediately (page 1 rebuild via
+  /// the listings watch); default remains cheapest-first.
+  void setSort(BrowseSort sort) {
+    state = BrowseFiltersState(filters: state.filters.copyWith(sort: sort));
+  }
+
+  void setVerifiedOnly(bool verifiedOnly) {
+    state = BrowseFiltersState(
+      filters: state.filters.copyWith(verifiedOnly: verifiedOnly),
+    );
   }
 
   void clear() => state = const BrowseFiltersState();
@@ -60,8 +75,9 @@ final browseFiltersProvider =
   BrowseFiltersNotifier.new,
 );
 
-/// Paginated listings of the selected section, cheapest first (server
-/// order). Switching section or applying search/price filters rebuilds
+/// Paginated listings of the selected section, cheapest first by
+/// default (server order; explicit T47 sort may reorder). Switching
+/// section or applying search/price/sort/trust filters rebuilds
 /// from page 1; [loadMore] appends the next page under the same filters
 /// without duplicates. A generation counter discards responses that
 /// arrive after a section/filter switch or refresh.
