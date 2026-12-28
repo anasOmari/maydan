@@ -14,13 +14,25 @@ export interface PushPayload {
   data?: Record<string, string>;
 }
 
+export interface PushHealthStatus {
+  provider: 'fcm';
+  status: 'ready' | 'degraded';
+}
+
+export interface PushSendResult {
+  sent: boolean;
+  status: 'sent' | 'degraded' | 'failed';
+  message?: string;
+}
+
 /**
  * Firebase Cloud Messaging (HTTP v1) sender configured strictly via env vars:
  * - FIREBASE_SERVICE_ACCOUNT_JSON (raw JSON or base64-encoded JSON), OR
  * - FIREBASE_PROJECT_ID + FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY
  *
  * No secrets are stored in code. When credentials are unset (local/CI),
- * send() cleanly no-ops and returns false.
+ * health reports "degraded" and send() returns a clean degraded result without
+ * leaking details or crashing.
  */
 @Injectable()
 export class FcmService {
@@ -63,6 +75,13 @@ export class FcmService {
 
   get isConfigured(): boolean {
     return this.loadConfig() !== null;
+  }
+
+  healthStatus(): PushHealthStatus {
+    return {
+      provider: 'fcm',
+      status: this.isConfigured ? 'ready' : 'degraded',
+    };
   }
 
   private async getAccessToken(cfg: ServiceAccountConfig): Promise<string> {
@@ -108,9 +127,15 @@ export class FcmService {
     return json.access_token;
   }
 
-  async send(payload: PushPayload): Promise<boolean> {
+  async send(payload: PushPayload): Promise<PushSendResult> {
     const cfg = this.loadConfig();
-    if (!cfg) return false;
+    if (!cfg) {
+      return {
+        sent: false,
+        status: 'degraded',
+        message: 'Push notification service is currently unavailable',
+      };
+    }
 
     try {
       const accessToken = await this.getAccessToken(cfg);
@@ -134,12 +159,20 @@ export class FcmService {
       });
       if (!res.ok) {
         this.logger.warn(`FCM send rejected with status ${res.status}`);
-        return false;
+        return {
+          sent: false,
+          status: 'failed',
+          message: 'Push notification delivery failed',
+        };
       }
-      return true;
+      return { sent: true, status: 'sent' };
     } catch {
       this.logger.warn('FCM send failed');
-      return false;
+      return {
+        sent: false,
+        status: 'failed',
+        message: 'Push notification delivery failed',
+      };
     }
   }
 }

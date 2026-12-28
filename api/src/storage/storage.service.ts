@@ -1,6 +1,9 @@
-import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
-import { mkdirSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import {
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 
 export interface UploadImageInput {
   buffer: Buffer;
@@ -10,15 +13,23 @@ export interface UploadImageInput {
 
 export interface StoredImageResult {
   url: string;
-  provider: 'supabase' | 'local';
+  provider: 'supabase';
+}
+
+export interface StorageHealthStatus {
+  provider: 'supabase';
+  status: 'ready' | 'degraded';
 }
 
 /**
- * Storage abstraction for listing images.
- * - Production (Supabase): uses SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
- *   and SUPABASE_STORAGE_BUCKET (default: "listing-images") via env vars only.
- * - Local dev / CI fallback: writes to ./uploads/listings when Supabase env
- *   vars are not configured.
+ * Storage abstraction for listing images backed by Supabase Storage.
+ * Configured strictly via env vars:
+ * - SUPABASE_URL
+ * - SUPABASE_SERVICE_ROLE_KEY
+ * - SUPABASE_STORAGE_BUCKET (default: "listing-images")
+ *
+ * When credentials are not configured, health reports "degraded" and upload
+ * attempts fail cleanly with HTTP 503 without leaking details or crashing.
  */
 @Injectable()
 export class StorageService {
@@ -40,28 +51,40 @@ export class StorageService {
     return Boolean(this.supabaseUrl && this.serviceRoleKey && this.bucket);
   }
 
-  async uploadListingImage(input: UploadImageInput): Promise<StoredImageResult> {
-    if (this.isSupabaseConfigured) {
-      return this.uploadToSupabase(input);
-    }
-    return this.uploadToLocalDisk(input);
+  healthStatus(): StorageHealthStatus {
+    return {
+      provider: 'supabase',
+      status: this.isSupabaseConfigured ? 'ready' : 'degraded',
+    };
   }
 
-  private async uploadToSupabase(
-    input: UploadImageInput,
-  ): Promise<StoredImageResult> {
+  async uploadListingImage(input: UploadImageInput): Promise<StoredImageResult> {
+    if (!this.isSupabaseConfigured) {
+      throw new ServiceUnavailableException(
+        'Image storage service is currently unavailable',
+      );
+    }
+
     const objectPath = `listings/${input.filename}`;
     const uploadUrl = `${this.supabaseUrl}/storage/v1/object/${encodeURIComponent(this.bucket)}/${objectPath}`;
-    const res = await fetch(uploadUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.serviceRoleKey}`,
-        apikey: this.serviceRoleKey,
-        'Content-Type': input.contentType,
-        'x-upsert': 'false',
-      },
-      body: new Uint8Array(input.buffer),
-    });
+    let res: Response;
+    try {
+      res = await fetch(uploadUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.serviceRoleKey}`,
+          apikey: this.serviceRoleKey,
+          'Content-Type': input.contentType,
+          'x-upsert': 'false',
+        },
+        body: new Uint8Array(input.buffer),
+      });
+    } catch {
+      this.logger.error('Supabase Storage request failed');
+      throw new ServiceUnavailableException(
+        'Image storage service is currently unavailable',
+      );
+    }
 
     if (!res.ok) {
       this.logger.error(
@@ -72,12 +95,5 @@ export class StorageService {
 
     const publicUrl = `${this.supabaseUrl}/storage/v1/object/public/${encodeURIComponent(this.bucket)}/${objectPath}`;
     return { url: publicUrl, provider: 'supabase' };
-  }
-
-  private uploadToLocalDisk(input: UploadImageInput): StoredImageResult {
-    const dir = join(process.cwd(), 'uploads', 'listings');
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, input.filename), input.buffer);
-    return { url: `/uploads/listings/${input.filename}`, provider: 'local' };
   }
 }

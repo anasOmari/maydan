@@ -7,13 +7,18 @@ describe('FcmService', () => {
   const originalKey = process.env.FIREBASE_PRIVATE_KEY;
 
   afterEach(() => {
-    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = originalJson;
-    process.env.FIREBASE_PROJECT_ID = originalProject;
-    process.env.FIREBASE_CLIENT_EMAIL = originalEmail;
-    process.env.FIREBASE_PRIVATE_KEY = originalKey;
+    if (originalJson === undefined)
+      delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    else process.env.FIREBASE_SERVICE_ACCOUNT_JSON = originalJson;
+    if (originalProject === undefined) delete process.env.FIREBASE_PROJECT_ID;
+    else process.env.FIREBASE_PROJECT_ID = originalProject;
+    if (originalEmail === undefined) delete process.env.FIREBASE_CLIENT_EMAIL;
+    else process.env.FIREBASE_CLIENT_EMAIL = originalEmail;
+    if (originalKey === undefined) delete process.env.FIREBASE_PRIVATE_KEY;
+    else process.env.FIREBASE_PRIVATE_KEY = originalKey;
   });
 
-  it('no-ops cleanly when Firebase credentials are not configured', async () => {
+  it('reports degraded health and returns clean degraded result when credentials are missing', async () => {
     delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
     delete process.env.FIREBASE_PROJECT_ID;
     delete process.env.FIREBASE_CLIENT_EMAIL;
@@ -21,11 +26,19 @@ describe('FcmService', () => {
 
     const service = new FcmService();
     expect(service.isConfigured).toBe(false);
-    const sent = await service.send({
+    expect(service.healthStatus()).toEqual({
+      provider: 'fcm',
+      status: 'degraded',
+    });
+    const result = await service.send({
       token: 'dummy-device-token',
       title: 'Test',
       body: 'Body',
     });
-    expect(sent).toBe(false);
+    expect(result).toEqual({
+      sent: false,
+      status: 'degraded',
+      message: 'Push notification service is currently unavailable',
+    });
   });
 });
