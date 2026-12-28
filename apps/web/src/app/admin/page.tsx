@@ -19,6 +19,8 @@ import {
   type ResolveDisputeResponse,
   type ResolveReportResponse,
   type ResolveSuspiciousPriceResponse,
+  type ResolveStolenPhotoResponse,
+  type StolenPhotoListing,
   type SuspiciousPriceListing,
   type UserBanResponse,
 } from './admin.domain';
@@ -33,6 +35,7 @@ export default function AdminPage() {
   const [suspicious, setSuspicious] = useState<SuspiciousPriceListing[]>([]);
   const [duplicates, setDuplicates] = useState<DuplicateListing[]>([]);
   const [contactLeaks, setContactLeaks] = useState<ContactLeakListing[]>([]);
+  const [stolenPhotos, setStolenPhotos] = useState<StolenPhotoListing[]>([]);
   const [banReasons, setBanReasons] = useState<Record<string, string>>({});
   const [token, setToken] = useState('');
   const [loading, setLoading] = useState(false);
@@ -45,7 +48,7 @@ export default function AdminPage() {
     setError('');
     try {
       const headers = { Authorization: `Bearer ${t}` };
-      const [listingsRes, reportsRes, disputesRes, usersRes, suspiciousRes, duplicatesRes, contactLeaksRes] =
+      const [listingsRes, reportsRes, disputesRes, usersRes, suspiciousRes, duplicatesRes, contactLeaksRes, stolenPhotosRes] =
         await Promise.all([
           fetch(`${API}/admin/listings/pending`, { headers }),
           fetch(`${API}/admin/reports/open`, { headers }),
@@ -54,6 +57,7 @@ export default function AdminPage() {
           fetch(`${API}/admin/listings/suspicious-price`, { headers }),
           fetch(`${API}/admin/listings/duplicates`, { headers }),
           fetch(`${API}/admin/listings/contact-leaks`, { headers }),
+          fetch(`${API}/admin/listings/stolen-photos`, { headers }),
         ]);
       if (!listingsRes.ok) {
         setError(`خطأ تحميل الإعلانات (${listingsRes.status})`);
@@ -87,9 +91,14 @@ export default function AdminPage() {
         setError(`خطأ تحميل تسريبات التواصل (${contactLeaksRes.status})`);
         return;
       }
+      if (!stolenPhotosRes.ok) {
+        setError(`خطأ تحميل الصور المسروقة (${stolenPhotosRes.status})`);
+        return;
+      }
       setSuspicious(await suspiciousRes.json());
       setDuplicates(await duplicatesRes.json());
       setContactLeaks(await contactLeaksRes.json());
+      setStolenPhotos(await stolenPhotosRes.json());
     } catch {
       setError('تعذر الاتصال بالخادم');
     } finally {
@@ -272,6 +281,34 @@ export default function AdminPage() {
     await loadAll(token);
   }
 
+  async function resolveStolenPhoto(
+    listingId: string,
+    decision: 'approve' | 'reject',
+  ) {
+    setError('');
+    setNotice('');
+    const r = await fetch(
+      `${API}/admin/listings/${listingId}/stolen-photo/resolve`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ decision }),
+      },
+    );
+    if (!r.ok) {
+      setError(`تعذر حسم مراجعة الصورة المسروقة (${r.status})`);
+      return;
+    }
+    const result: ResolveStolenPhotoResponse = await r.json();
+    setNotice(
+      `تم حسم الصورة المسروقة (${result.decision}) — الحالة: ${listingStatusLabel(result.status)} — صور مطابقة: ${result.flaggedCount}`,
+    );
+    await loadAll(token);
+  }
+
   useEffect(() => {
     const t = localStorage.getItem('adminToken') ?? '';
     setToken(t);
@@ -405,6 +442,45 @@ export default function AdminPage() {
               </button>
               <button
                 onClick={() => resolveContactLeak(c.id, 'reject')}
+                style={{ minHeight: 40, padding: '6px 14px' }}
+              >
+                رفض الإعلان
+              </button>
+            </div>
+          </div>
+        ))}
+      </section>
+
+      <section style={{ marginTop: 32 }}>
+        <h2>طابور الصور المسروقة أو المعاد استخدامها ({stolenPhotos.length})</h2>
+        {!loading && stolenPhotos.length === 0 && !error && (
+          <p>لا توجد إعلانات موقوفة بسبب صور مطابقة لإعلانات بائعين آخرين حاليًا.</p>
+        )}
+        {stolenPhotos.map((c) => (
+          <div
+            key={c.id}
+            style={{ border: '1px solid #ddd', padding: 12, marginTop: 8 }}
+          >
+            <div>
+              <b>{c.title}</b> ({c.section}) — {c.price} {c.currency} —
+              الحالة: {listingStatusLabel(c.status)} — صور مطابقة:{' '}
+              {c.flaggedImages.length}
+            </div>
+            {c.originals.map((o) => (
+              <div key={o.id} style={{ marginTop: 6 }}>
+                الإعلان الأصلي صاحب الصورة: <b>{o.title}</b> — {o.price}{' '}
+                {c.currency} — الحالة: {listingStatusLabel(o.status)}
+              </div>
+            ))}
+            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+              <button
+                onClick={() => resolveStolenPhoto(c.id, 'approve')}
+                style={{ minHeight: 40, padding: '6px 14px' }}
+              >
+                اعتماد الإعلان
+              </button>
+              <button
+                onClick={() => resolveStolenPhoto(c.id, 'reject')}
                 style={{ minHeight: 40, padding: '6px 14px' }}
               >
                 رفض الإعلان

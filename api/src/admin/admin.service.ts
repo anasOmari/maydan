@@ -11,6 +11,7 @@ import {
 } from '../bookings/dispute.policy.js';
 import { CONTACT_LEAK_RISK_SCORE } from '../core/contact-leak.policy.js';
 import { DUPLICATE_RISK_SCORE } from '../listings/duplicate.policy.js';
+import { STOLEN_PHOTO_RISK_SCORE } from '../listings/stolen-photo.policy.js';
 import {
   evaluateListingPrice,
   SUSPICIOUS_PRICE_RISK_SCORE,
@@ -573,6 +574,7 @@ export class AdminService {
     const otherHoldRisk = Math.max(
       listing.contactLeakType ? CONTACT_LEAK_RISK_SCORE : 0,
       listing.duplicateOfId ? DUPLICATE_RISK_SCORE : 0,
+      listing.stolenPhotoOfId ? STOLEN_PHOTO_RISK_SCORE : 0,
     );
     const nextStatus =
       decision === 'reject'
@@ -689,6 +691,7 @@ export class AdminService {
     // listing still held for contact leak (T42) or suspicious price.
     const otherHoldRisk = Math.max(
       listing.contactLeakType ? CONTACT_LEAK_RISK_SCORE : 0,
+      listing.stolenPhotoOfId ? STOLEN_PHOTO_RISK_SCORE : 0,
       listing.riskScore >= SUSPICIOUS_PRICE_RISK_SCORE
         ? SUSPICIOUS_PRICE_RISK_SCORE
         : 0,
@@ -780,6 +783,7 @@ export class AdminService {
     // listing still held for duplication (T41) or suspicious price (T39).
     const otherHoldRisk = Math.max(
       listing.duplicateOfId ? DUPLICATE_RISK_SCORE : 0,
+      listing.stolenPhotoOfId ? STOLEN_PHOTO_RISK_SCORE : 0,
       listing.riskScore >= SUSPICIOUS_PRICE_RISK_SCORE
         ? SUSPICIOUS_PRICE_RISK_SCORE
         : 0,
@@ -832,6 +836,178 @@ export class AdminService {
       status: nextStatus,
       contactLeakType: listing.contactLeakType,
       contactLeakSnippet: listing.contactLeakSnippet,
+    };
+  }
+
+  async stolenPhotoListings(adminId: string) {
+    await this.requireAdmin(adminId);
+    const held = await this.prisma.listing.findMany({
+      where: {
+        status: ListingStatus.pending_review,
+        stolenPhotoOfId: { not: null },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    const results = [];
+    for (const listing of held) {
+      const flaggedImages = await this.prisma.listingImage.findMany({
+        where: { listingId: listing.id, stolenOfId: { not: null } },
+        orderBy: { createdAt: 'asc' },
+      });
+      const originalIds = [
+        ...new Set(flaggedImages.map((i: any) => i.stolenOfId as string)),
+      ];
+      const originals = [];
+      for (const originalId of originalIds) {
+        const original = await this.prisma.listing.findUnique({
+          where: { id: originalId },
+        });
+        if (original) {
+          originals.push({
+            id: original.id,
+            title: original.title,
+            description: original.description,
+            price: Number(original.price),
+            status: original.status,
+            sellerId: original.sellerId,
+          });
+        }
+      }
+      results.push({
+        id: listing.id,
+        title: listing.title,
+        description: listing.description,
+        section: listing.section,
+        categoryId: listing.categoryId,
+        price: Number(listing.price),
+        currency: listing.currency,
+        status: listing.status,
+        sellerId: listing.sellerId,
+        stolenPhotoPhash: listing.stolenPhotoPhash,
+        flaggedImages: flaggedImages.map((i: any) => ({
+          id: i.id,
+          url: i.url,
+          phash: i.phash,
+          stolenOfId: i.stolenOfId,
+        })),
+        originals,
+      });
+    }
+    return results;
+  }
+
+  async resolveStolenPhotoListing(
+    adminId: string,
+    listingId: string,
+    decision: string,
+  ) {
+    await this.requireAdmin(adminId);
+    if (decision !== 'approve' && decision !== 'reject') {
+      throw new BadRequestException('Decision must be approve or reject');
+    }
+    const listing = await this.prisma.listing.findUnique({
+      where: { id: listingId },
+    });
+    if (!listing) throw new NotFoundException('Listing not found');
+    if (
+      listing.status !== ListingStatus.pending_review ||
+      !listing.stolenPhotoOfId
+    ) {
+      throw new BadRequestException(
+        'Listing is not held for stolen-photo review',
+      );
+    }
+    // Multi-hold guard: approving the photo must not activate a listing
+    // still held for contact leak (T42), duplication (T41) or price (T39).
+    const otherHoldRisk = Math.max(
+      listing.contactLeakType ? CONTACT_LEAK_RISK_SCORE : 0,
+      listing.duplicateOfId ? DUPLICATE_RISK_SCORE : 0,
+      listing.riskScore >= SUSPICIOUS_PRICE_RISK_SCORE
+        ? SUSPICIOUS_PRICE_RISK_SCORE
+        : 0,
+    );
+    const nextStatus =
+      decision === 'reject'
+        ? ListingStatus.rejected
+        : otherHoldRisk > 0
+          ? ListingStatus.pending_review
+          : ListingStatus.active;
+    const flaggedImages = await this.prisma.listingImage.findMany({
+      where: { listingId: listing.id, stolenOfId: { not: null } },
+      select: { id: true, phash: true, stolenOfId: true },
+    });
+    // Conditional transition: a concurrent/repeat decision updates 0
+    // rows and writes no second audit entry (idempotent).
+    const transitioned = await this.prisma.listing.updateMany({
+      where: {
+        id: listing.id,
+        status: ListingStatus.pending_review,
+        stolenPhotoOfId: { not: null },
+      },
+      data: {
+        status: nextStatus,
+        riskScore: decision === 'approve' ? otherHoldRisk : 0,
+        stolenPhotoOfId: null,
+        stolenPhotoPhash:
+          decision === 'approve' ? listing.stolenPhotoPhash : null,
+      },
+    });
+    if (transitioned.count === 0) {
+      throw new BadRequestException(
+        'Listing is not held for stolen-photo review',
+      );
+    }
+    let finalStatus = nextStatus;
+    if (decision === 'approve') {
+      // Approve only the flagged images the admin actually saw;
+      // approved fingerprints pass on re-upload to this listing, a
+      // different stolen photo still holds (per-image evidence).
+      await this.prisma.listingImage.updateMany({
+        where: { id: { in: flaggedImages.map((i: any) => i.id) } },
+        data: { stolenOfId: null, stolenApproved: true },
+      });
+      // A stolen photo uploaded during resolution was not reviewed:
+      // keep the listing held for it instead of releasing it unseen.
+      const remaining = await this.prisma.listingImage.findMany({
+        where: { listingId: listing.id, stolenOfId: { not: null } },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true, phash: true, stolenOfId: true },
+      });
+      if (remaining.length > 0) {
+        await this.prisma.listing.update({
+          where: { id: listing.id },
+          data: {
+            status: ListingStatus.pending_review,
+            riskScore: Math.max(otherHoldRisk, STOLEN_PHOTO_RISK_SCORE),
+            stolenPhotoOfId: remaining[0].stolenOfId,
+            stolenPhotoPhash: remaining[0].phash,
+          },
+        });
+        finalStatus = ListingStatus.pending_review;
+      }
+    }
+    await this.prisma.adminAuditLog.create({
+      data: {
+        adminId,
+        action: `listing.stolen_photo.${decision}`,
+        entity: 'listing',
+        entityId: listing.id,
+        details: {
+          decision,
+          stolenPhotoOfId: listing.stolenPhotoOfId,
+          stolenPhotoPhash: listing.stolenPhotoPhash,
+          flaggedImages,
+          title: listing.title,
+          decidedAt: new Date().toISOString(),
+        },
+      },
+    });
+    return {
+      listingId: listing.id,
+      decision,
+      status: finalStatus,
+      stolenPhotoOfId: listing.stolenPhotoOfId,
+      flaggedCount: flaggedImages.length,
     };
   }
 }

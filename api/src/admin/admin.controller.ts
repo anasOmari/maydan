@@ -75,6 +75,24 @@ export class AdminController {
     );
   }
 
+  @Get('listings/stolen-photos')
+  stolenPhotoListings(@Req() req: any) {
+    return this.admin.stolenPhotoListings(req.user.sub);
+  }
+
+  @Post('listings/:id/stolen-photo/resolve')
+  resolveStolenPhotoListing(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() body: { decision: string },
+  ) {
+    return this.admin.resolveStolenPhotoListing(
+      req.user.sub,
+      id,
+      body?.decision,
+    );
+  }
+
   @Get('reports/open')
   openReports(@Req() req: any) {
     return this.admin.openReports(req.user.sub);

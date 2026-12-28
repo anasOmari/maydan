@@ -220,3 +220,34 @@ export function contactLeakTypeLabel(type: string | null | undefined): string {
   if (!type) return 'غير محدد';
   return CONTACT_LEAK_TYPE_LABELS[type] ?? type;
 }
+
+export type StolenPhotoListing = {
+  id: string;
+  title: string;
+  description: string;
+  section: string;
+  price: number;
+  currency: string;
+  status: string;
+  stolenPhotoPhash: string | null;
+  flaggedImages: {
+    id: string;
+    url: string;
+    phash: string | null;
+    stolenOfId: string | null;
+  }[];
+  originals: {
+    id: string;
+    title: string;
+    price: number;
+    status: string;
+  }[];
+};
+
+export type ResolveStolenPhotoResponse = {
+  listingId: string;
+  decision: 'approve' | 'reject';
+  status: string;
+  stolenPhotoOfId: string | null;
+  flaggedCount: number;
+};

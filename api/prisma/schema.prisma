@@ -246,6 +246,8 @@ model Listing {
   contactLeakType String?       @map("contact_leak_type")
   contactLeakSnippet String?    @map("contact_leak_snippet")
   contactLeakApproved Boolean   @default(false) @map("contact_leak_approved")
+  stolenPhotoOfId String?       @map("stolen_photo_of_id") @db.Uuid
+  stolenPhotoPhash String?      @map("stolen_photo_phash")
   priceUnit     String          @map("price_unit")
   currency      String          @default("JOD")
   status        ListingStatus   @default(pending_review)
@@ -279,12 +281,15 @@ model ListingImage {
   listingId String   @map("listing_id") @db.Uuid
   url       String
   phash     String?
+  stolenOfId String? @map("stolen_of_id") @db.Uuid
+  stolenApproved Boolean @default(false) @map("stolen_approved")
   ocrText   String?  @map("ocr_text")
   sort      Int      @default(0)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   listing   Listing  @relation(fields: [listingId], references: [id])
 
   @@index([listingId, sort])
+  @@index([phash])
   @@map("listing_images")
 }
 

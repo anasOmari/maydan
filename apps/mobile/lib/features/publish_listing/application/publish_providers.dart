@@ -109,8 +109,12 @@ class PublishFormNotifier extends Notifier<PublishFormState> {
         governorateId: state.governorateId!,
       );
       final createdId = '${created['id'] ?? ''}';
+      // T43: the image upload can hold the listing (e.g. photo matched
+      // to another seller); the backend Arabic message/status from the
+      // upload wins over the create response. No fingerprint logic here.
+      Map<String, dynamic>? uploaded;
       if (createdId.isNotEmpty && state.imageBytes != null) {
-        await repo.uploadImage(
+        uploaded = await repo.uploadImage(
           listingId: createdId,
           bytes: state.imageBytes!,
           filename: state.imageName ?? 'photo.jpg',
@@ -119,8 +123,10 @@ class PublishFormNotifier extends Notifier<PublishFormState> {
       state = state.copyWith(
         submitting: false,
         createdId: createdId,
-        createdStatus: '${created['status'] ?? 'pending_review'}',
-        createdMessage: created['reviewMessage']?.toString(),
+        createdStatus:
+            '${uploaded?['listingStatus'] ?? created['status'] ?? 'pending_review'}',
+        createdMessage: uploaded?['reviewMessage']?.toString() ??
+            created['reviewMessage']?.toString(),
         clearImage: true,
       );
       return true;

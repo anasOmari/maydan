@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ListingStatus, Section } from '@prisma/client';
-import { createHash, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
 import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
 import {
   CONTACT_LEAK_REVIEW_MESSAGE_AR,
@@ -18,6 +18,11 @@ import {
   DUPLICATE_REVIEW_MESSAGE_AR,
   evaluateDuplicateListing,
 } from './duplicate.policy.js';
+import {
+  computeImageFingerprint,
+  evaluateStolenPhoto,
+  STOLEN_PHOTO_REVIEW_MESSAGE_AR,
+} from './stolen-photo.policy.js';
 import { evaluateListingPrice } from './suspicious-price.policy.js';
 
 const SECTIONS = ['tourism', 'farm', 'market'];
@@ -323,12 +328,28 @@ export class ListingsService {
     file?: UploadedImageFile,
     ocrText?: string,
   ) {
+    // T43: banned sellers cannot upload (same gate as create/price edit).
+    const seller = await this.prisma.user.findUnique({
+      where: { id: sellerId },
+      select: { isActive: true },
+    });
+    if (seller && !seller.isActive) {
+      throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+    }
     const listing = await this.prisma.listing.findUnique({
       where: { id: listingId },
     });
     if (!listing) throw new NotFoundException('Listing not found');
     if (listing.sellerId !== sellerId) {
       throw new ForbiddenException('Only the listing owner can upload images');
+    }
+    if (
+      listing.status !== ListingStatus.active &&
+      listing.status !== ListingStatus.pending_review
+    ) {
+      throw new BadRequestException(
+        'Images can only be uploaded to active or pending listings',
+      );
     }
     if (!file || !file.buffer || file.buffer.length === 0) {
       throw new BadRequestException('Image file is required');
@@ -370,10 +391,52 @@ export class ListingsService {
       );
     }
 
-    const phash = createHash('sha256')
-      .update(file.buffer)
-      .digest('hex')
-      .slice(0, 16);
+    const phash = computeImageFingerprint(file.buffer);
+
+    // T43: exact fingerprint already used by a different seller's
+    // active/pending listing holds this listing for admin review.
+    // A fingerprint an admin already approved on THIS listing passes.
+    const [matches, approvedBefore] = await Promise.all([
+      this.prisma.listingImage.findMany({
+        where: {
+          phash,
+          // Flagged copies and admin-approved copies are not originals:
+          // they must not flag the true owner's later reuse.
+          stolenOfId: null,
+          stolenApproved: false,
+          listing: {
+            id: { not: listingId },
+            sellerId: { not: sellerId },
+            status: {
+              in: [ListingStatus.active, ListingStatus.pending_review],
+            },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+        include: {
+          listing: {
+            select: { id: true, sellerId: true, status: true, createdAt: true },
+          },
+        },
+      }),
+      this.prisma.listingImage.findFirst({
+        where: { listingId, phash, stolenApproved: true },
+        select: { id: true },
+      }),
+    ]);
+    const stolenCheck = approvedBefore
+      ? { flagged: false, originalListingId: null, riskScore: 0 }
+      : evaluateStolenPhoto(
+          sellerId,
+          listingId,
+          matches.map((m: any) => ({
+            listingId: m.listing.id,
+            sellerId: m.listing.sellerId,
+            status: m.listing.status,
+            createdAt: m.listing.createdAt,
+          })),
+        );
+
     const filename = `${randomUUID()}.${ext}`;
     const contentType =
       ext === 'jpg'
@@ -390,15 +453,60 @@ export class ListingsService {
     const existingCount = await this.prisma.listingImage.count({
       where: { listingId },
     });
-    return this.prisma.listingImage.create({
+    // The image is stored even when flagged: it is the admin's evidence,
+    // and the listing is hidden from browse while held.
+    const image = await this.prisma.listingImage.create({
       data: {
         listingId,
         url: stored.url,
         phash,
         ocrText: ocrText?.trim() || null,
         sort: existingCount,
+        stolenOfId: stolenCheck.flagged
+          ? stolenCheck.originalListingId
+          : null,
       },
     });
+
+    let listingStatus = listing.status;
+    if (stolenCheck.flagged) {
+      // Conditional hold: never resurrect a listing an admin rejected
+      // or archived while this upload was in flight.
+      const held = await this.prisma.listing.updateMany({
+        where: {
+          id: listing.id,
+          status: {
+            in: [ListingStatus.active, ListingStatus.pending_review],
+          },
+        },
+        data: {
+          status: ListingStatus.pending_review,
+          riskScore: Math.max(listing.riskScore, stolenCheck.riskScore),
+          stolenPhotoOfId: stolenCheck.originalListingId,
+          stolenPhotoPhash: phash,
+        },
+      });
+      listingStatus =
+        held.count > 0
+          ? ListingStatus.pending_review
+          : ((await this.prisma.listing.findUnique({
+              where: { id: listing.id },
+              select: { status: true },
+            }))?.status ?? listing.status);
+    }
+
+    // Evidence (which original listing matched) stays admin-only.
+    const { stolenOfId: _stolenOfId, ...publicImage } = image as any;
+    return {
+      ...publicImage,
+      listingStatus,
+      reviewMessage: stolenCheck.flagged
+        ? STOLEN_PHOTO_REVIEW_MESSAGE_AR
+        : null,
+      // No original listing id/fingerprint evidence to the seller;
+      // that stays in the admin queue.
+      stolenPhotoCheck: { flagged: stolenCheck.flagged },
+    };
   }
 
   async browse(query: any) {
