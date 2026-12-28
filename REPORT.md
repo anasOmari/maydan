@@ -1,30 +1,37 @@
-DONE taskId=T36
-Result: Admin reports moderation queue & 3-confirmed-report auto-suspend implemented cleanly on existing Prisma models (`Report`, `ListingStatus.shadow_hold`, `AdminAuditLog`) with zero duplicate models: `GET /admin/reports/open`, `POST /admin/reports/:id/resolve` (`confirm`/`dismiss`), pure domain threshold (`AUTO_SUSPEND_CONFIRMED_REPORTS_THRESHOLD = 3` in `moderation.policy.ts`), strict 401/403 authz, idempotency on already-resolved reports, and Arabic RTL open reports queue in `apps/web/src/app/admin/page.tsx`. All builds, tests, security audit, and quality gate checks passed. No live deployment or real payment claimed.
+DONE taskId=T37
+Result: Paid booking disputes & admin full-resolution flow implemented cleanly on existing Prisma models (`BookingStatus.disputed`, `Payment`, `Refund`, `Payout`, `AdminAuditLog`) with zero duplicate models: `POST /bookings/:id/dispute`, `GET /admin/disputes/open`, `POST /admin/disputes/:id/resolve` (`refund_customer` / `release_provider`), pure domain policy (`dispute.policy.ts`), completion freeze while disputed, idempotency, strict 401/403 authz, Flutter `MyBookingsScreen` open-dispute action, and Admin Web `/admin` open disputes queue. All builds, tests, security audit, and quality gate checks passed. No live deployment or real payment claimed.
 
 ## Step 1: Audit of Existing Schema & Code
 - **Already existed in `api/prisma/schema.prisma` (reused with zero schema duplication):**
-  - `Report` (`id`, `reporterId`, `listingId`, `targetUserId`, `reason`, `details`, `status` default `"open"`, `createdAt`).
-  - `ListingStatus.shadow_hold` (used for suspension; `ListingsService.browse` filters `status: active`, so `shadow_hold` hides the listing from browse/comparison without deleting it).
-  - `AdminAuditLog` (`adminId`, `action`, `entity`, `entityId`, `details`, `createdAt`).
-- **Gaps fixed:**
-  1. `AdminService.requireAdmin` previously threw `400 BadRequestException`; upgraded to **`403 ForbiddenException`** for strict authz.
-  2. Added `api/src/admin/moderation.policy.ts` (single domain constant `AUTO_SUSPEND_CONFIRMED_REPORTS_THRESHOLD = 3`, never in presentation), `GET /admin/reports/open`, and `POST /admin/reports/:id/resolve`.
-  3. Extended `apps/web/src/app/admin/page.tsx` (with domain types/labels in `apps/web/src/app/admin/admin.domain.ts`) to show the open reports queue, backend `confirmedReportsCount`, confirm/dismiss actions, and auto-suspend feedback in Arabic RTL with loading/empty/error states.
+  - `BookingStatus.disputed` (already in enum alongside `confirmed`, `in_progress`, `completed`, `cancelled`, `refunded`).
+  - Escrow-held booking states: `confirmed` and `in_progress` with `Payment.status = held_in_escrow`.
+  - No separate `Dispute` model existed; reusing `BookingStatus.disputed` atomically guarantees one open dispute per booking and freezes completion/escrow release, while `AdminAuditLog` (`entity: "booking_dispute"`) stores dispute opening reason/party and admin resolution audit entries, and `Refund`/`Payout` record the single financial settlement entry.
+- **Implemented in T37:**
+  - `api/src/bookings/dispute.policy.ts`: single domain enum/constants (`DISPUTE_DECISIONS`, `DISPUTE_ALLOWED_BOOKING_STATUSES`, `resolveDisputeSettlement`).
+  - `POST /bookings/:id/dispute` (booking party only, 403 for non-party, 401 unauthenticated), explicit `disputed` freeze guard in `complete` & `completeDelegateTask`.
+  - `GET /admin/disputes/open` and `POST /admin/disputes/:id/resolve` (admin only, 403 non-admin, 401 unauthenticated).
+  - Flutter `MyBookingsScreen`: `فتح نزاع` button driven by `BookingStatus.disputableFromApi` (`domain/booking_status.dart`), zero status/money logic in presentation.
+  - Admin Web `/admin`: `النزاعات المفتوحة` section with `استرداد كامل للزبون` / `تحرير كامل لمقدم الخدمة` actions and backend resolution feedback in Arabic RTL (`admin.domain.ts` + `page.tsx`).
 
-## Step 4: Verified Real Numbers & Security Tests (`api/src/admin/moderation.spec.ts`)
-- One active listing reported by 4 users (`r-1`, `r-2`, `r-3`, `r-4`):
-  - `r-4` dismissed → `confirmedReportsCount = 0`, `autoSuspended = false`, `ListingsService.browse()` returns **1** listing.
-  - `r-1` confirmed → `confirmedReportsCount = 1`, `autoSuspended = false`, `browse()` returns **1** listing.
-  - `r-2` confirmed → `confirmedReportsCount = 2`, `autoSuspended = false`, `browse()` returns **1** listing.
-  - Repeat confirm on `r-1` → rejected (`BadRequestException`), `confirmedReportsCount` stays **2**, **0** duplicate audit log entries.
-  - `r-3` confirmed → `confirmedReportsCount = 3`, `autoSuspended = true`, `listingStatus = "shadow_hold"`, `browse()` returns **0** listings (listing remains in DB, not deleted).
-  - `AdminAuditLog` holds **3** `report.confirm` entries (+ `report.dismiss` + `listing.auto_suspended`).
-- **403 Forbidden** verified for non-admin on `openReports` and `resolveReport`; **401 Unauthorized** verified via HTTP `supertest` without Bearer token on `GET /admin/reports/open` and `POST /admin/reports/:id/resolve`.
+## Step 4: Verified Real Numbers & Security Tests (`api/src/bookings/dispute.spec.ts`)
+Tested on **two farm/market bookings (no delegate)** with **180.00 JOD** held in escrow each:
+- **Booking 1 (`b-farm-1`, 180.00 JOD escrow):**
+  - Customer opens dispute → status = `disputed`.
+  - Opening 2nd dispute on same booking → rejected (`BadRequestException`).
+  - Completing booking while disputed → rejected (`BadRequestException`).
+  - Admin resolves `refund_customer` → **`Refund = 180.00 JOD`**, **`Payout = 0.00 JOD`**, sum = **180.00 JOD**, status = `refunded`.
+  - Repeat resolve → rejected (`BadRequestException`), **0** duplicate ledger rows.
+- **Booking 2 (`b-market-2`, 180.00 JOD escrow):**
+  - Provider opens dispute → admin resolves `release_provider` → **`Refund = 0.00 JOD`**, **`Payout = 180.00 JOD`** (`kind: "dispute_release"`), sum = **180.00 JOD**, status = `completed`.
+  - Repeat resolve → rejected (`BadRequestException`), **0** duplicate ledger rows.
+- Opening dispute on `cancelled` or `completed` booking → rejected (`BadRequestException`).
+- `AdminAuditLog` holds both `dispute.resolved` entries (**2**).
+- **403 Forbidden** verified for non-party opening dispute and non-admin listing/resolving disputes; **401 Unauthorized** verified via `supertest` without token on all 3 dispute endpoints.
 
 ## Build & Test Evidence
-- `api`: `npm run build` OK; `npm test` OK (**7 test files, 17 tests passed**).
+- `api`: `npm run build` OK; `npm test` OK (**8 test files, 19 tests passed**).
 - `apps/web`: `npm run build` OK (Next.js 16.5.3, routes `/`, `/_not-found`, `/admin`).
-- `apps/mobile`: `flutter analyze` OK (`No issues found!`); `flutter test` OK (**4 tests passed**); `flutter build web` OK (**56.1s**).
+- `apps/mobile`: `flutter analyze` OK (`No issues found!`); `flutter test` OK (**4 tests passed**); `flutter build web` OK (**115.6s**).
 
 ## Quality Gate Evidence
 - `grep -rn "setState" lib/features`: `OK: no setState`

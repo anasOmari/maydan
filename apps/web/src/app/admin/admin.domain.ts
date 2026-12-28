@@ -35,6 +35,31 @@ export type ResolveReportResponse = {
   listingStatus: string | null;
 };
 
+export type DisputeDecision = 'refund_customer' | 'release_provider';
+
+export type OpenDispute = {
+  bookingId: string;
+  status: string;
+  listingTitle: string;
+  section: string;
+  customer: { id: string; phone: string; fullName: string | null } | null;
+  provider: { id: string; phone: string; fullName: string | null } | null;
+  escrowAmount: number;
+  currency: string;
+  reason: string;
+  openedAt: string;
+};
+
+export type ResolveDisputeResponse = {
+  bookingId: string;
+  decision: DisputeDecision;
+  status: string;
+  escrowAmount: number;
+  refundAmount: number;
+  providerReleasedAmount: number;
+  currency: string;
+};
+
 const LISTING_STATUS_LABELS: Record<string, string> = {
   active: 'نشط',
   pending_review: 'بانتظار المراجعة',
@@ -43,7 +68,30 @@ const LISTING_STATUS_LABELS: Record<string, string> = {
   archived: 'مؤرشف',
 };
 
+const BOOKING_STATUS_LABELS: Record<string, string> = {
+  confirmed: 'مؤكد',
+  in_progress: 'جارٍ',
+  disputed: 'نزاع مفتوح',
+  refunded: 'مسترد بالكامل',
+  completed: 'مكتمل',
+  cancelled: 'ملغي',
+};
+
+const DISPUTE_DECISION_LABELS: Record<DisputeDecision, string> = {
+  refund_customer: 'استرداد كامل للزبون',
+  release_provider: 'تحرير كامل لمقدم الخدمة',
+};
+
 export function listingStatusLabel(status: string | null | undefined): string {
   if (!status) return 'غير محدد';
   return LISTING_STATUS_LABELS[status] ?? status;
+}
+
+export function bookingStatusLabel(status: string | null | undefined): string {
+  if (!status) return 'غير محدد';
+  return BOOKING_STATUS_LABELS[status] ?? status;
+}
+
+export function disputeDecisionLabel(decision: DisputeDecision): string {
+  return DISPUTE_DECISION_LABELS[decision];
 }

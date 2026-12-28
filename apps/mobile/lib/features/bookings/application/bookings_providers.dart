@@ -68,6 +68,30 @@ class CancelNotifier extends Notifier<CancelState> {
       return false;
     }
   }
+
+  Future<bool> openDispute(String bookingId, String reason) async {
+    final trimmed = reason.trim();
+    if (trimmed.length < 5) {
+      state = state.copyWith(error: 'اكتب سبب النزاع (5 أحرف على الأقل)');
+      return false;
+    }
+    state = state.copyWith(busyId: bookingId, clearError: true);
+    try {
+      final res = await ref
+          .read(bookingsRepositoryProvider)
+          .openDispute(bookingId, trimmed);
+      final statusLabel = BookingStatus.labelFromApi('${res['status'] ?? ''}');
+      state = state.copyWith(
+        clearBusy: true,
+        lastResult: 'تم فتح النزاع — الحالة: $statusLabel',
+      );
+      ref.invalidate(myBookingsProvider);
+      return true;
+    } catch (e) {
+      state = state.copyWith(clearBusy: true, error: '$e');
+      return false;
+    }
+  }
 }
 
 final cancelProvider = NotifierProvider<CancelNotifier, CancelState>(

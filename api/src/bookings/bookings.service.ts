@@ -10,6 +10,7 @@ import {
   calculateTourismDelegateSplit,
   TourismDelegateSplit,
 } from './commission.calculator.js';
+import { DISPUTE_ALLOWED_BOOKING_STATUSES } from './dispute.policy.js';
 
 @Injectable()
 export class BookingsService {
@@ -296,12 +297,94 @@ export class BookingsService {
         'Only the assigned delegate can complete this task',
       );
     }
+    if (booking.status === 'disputed') {
+      throw new BadRequestException(
+        'Cannot complete a booking with an open dispute',
+      );
+    }
     if (!['confirmed', 'in_progress'].includes(booking.status)) {
       throw new BadRequestException(
         'Task cannot be completed in its current status',
       );
     }
     return this.settleCompletedBooking(booking);
+  }
+
+  async openDispute(actorId: string, bookingId: string, body: any) {
+    const reason =
+      typeof body?.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+    if (reason.length < 5) {
+      throw new BadRequestException('Dispute reason must be at least 5 characters');
+    }
+
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { listing: true, payments: true },
+    });
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+
+    const isCustomer = booking.customerId === actorId;
+    const isProvider = booking.listing.sellerId === actorId;
+    if (!isCustomer && !isProvider) {
+      throw new ForbiddenException(
+        'Only a booking party can open a dispute',
+      );
+    }
+
+    if (booking.status === 'disputed') {
+      throw new BadRequestException('Dispute already open for this booking');
+    }
+    if (
+      !DISPUTE_ALLOWED_BOOKING_STATUSES.includes(
+        booking.status as (typeof DISPUTE_ALLOWED_BOOKING_STATUSES)[number],
+      )
+    ) {
+      throw new BadRequestException(
+        'Dispute can only be opened on a paid active booking',
+      );
+    }
+
+    const heldPayments = booking.payments.filter(
+      (p) => p.status === 'held_in_escrow',
+    );
+    const escrowAmount = heldPayments.reduce(
+      (sum, p) => sum + Number(p.escrowAmount ?? p.amount),
+      0,
+    );
+    if (heldPayments.length === 0 || escrowAmount <= 0) {
+      throw new BadRequestException('No held escrow found for this booking');
+    }
+
+    await this.prisma.booking.update({
+      where: { id: booking.id },
+      data: { status: 'disputed' },
+    });
+
+    await this.prisma.adminAuditLog.create({
+      data: {
+        adminId: actorId,
+        action: 'dispute.opened',
+        entity: 'booking_dispute',
+        entityId: booking.id,
+        details: {
+          reason,
+          openedBy: actorId,
+          party: isCustomer ? 'customer' : 'provider',
+          escrowAmount,
+          openedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    return {
+      bookingId: booking.id,
+      status: 'disputed',
+      escrowAmount,
+      currency: booking.currency,
+      reason,
+    };
   }
 
   async complete(customerId: string, bookingId: string) {
@@ -311,6 +394,11 @@ export class BookingsService {
     });
     if (!booking || booking.customerId !== customerId) {
       throw new BadRequestException('Booking not found');
+    }
+    if (booking.status === 'disputed') {
+      throw new BadRequestException(
+        'Cannot complete a booking with an open dispute',
+      );
     }
     if (!['confirmed', 'in_progress'].includes(booking.status)) {
       throw new BadRequestException('Booking is not confirmed');

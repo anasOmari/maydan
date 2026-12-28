@@ -1,9 +1,14 @@
 'use client';
 import { useEffect, useState } from 'react';
 import {
+  bookingStatusLabel,
+  disputeDecisionLabel,
   listingStatusLabel,
+  type DisputeDecision,
+  type OpenDispute,
   type OpenReport,
   type PendingListing,
+  type ResolveDisputeResponse,
   type ResolveReportResponse,
 } from './admin.domain';
 
@@ -12,6 +17,7 @@ const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
 export default function AdminPage() {
   const [items, setItems] = useState<PendingListing[]>([]);
   const [reports, setReports] = useState<OpenReport[]>([]);
+  const [disputes, setDisputes] = useState<OpenDispute[]>([]);
   const [token, setToken] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -23,9 +29,10 @@ export default function AdminPage() {
     setError('');
     try {
       const headers = { Authorization: `Bearer ${t}` };
-      const [listingsRes, reportsRes] = await Promise.all([
+      const [listingsRes, reportsRes, disputesRes] = await Promise.all([
         fetch(`${API}/admin/listings/pending`, { headers }),
         fetch(`${API}/admin/reports/open`, { headers }),
+        fetch(`${API}/admin/disputes/open`, { headers }),
       ]);
       if (!listingsRes.ok) {
         setError(`خطأ تحميل الإعلانات (${listingsRes.status})`);
@@ -35,8 +42,13 @@ export default function AdminPage() {
         setError(`خطأ تحميل البلاغات (${reportsRes.status})`);
         return;
       }
+      if (!disputesRes.ok) {
+        setError(`خطأ تحميل النزاعات (${disputesRes.status})`);
+        return;
+      }
       setItems(await listingsRes.json());
       setReports(await reportsRes.json());
+      setDisputes(await disputesRes.json());
     } catch {
       setError('تعذر الاتصال بالخادم');
     } finally {
@@ -86,6 +98,28 @@ export default function AdminPage() {
     await loadAll(token);
   }
 
+  async function resolveDispute(bookingId: string, decision: DisputeDecision) {
+    setError('');
+    setNotice('');
+    const r = await fetch(`${API}/admin/disputes/${bookingId}/resolve`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ decision }),
+    });
+    if (!r.ok) {
+      setError(`تعذر حسم النزاع (${r.status})`);
+      return;
+    }
+    const result: ResolveDisputeResponse = await r.json();
+    setNotice(
+      `تم حسم النزاع (${disputeDecisionLabel(result.decision)}) — الحالة: ${bookingStatusLabel(result.status)} — المسترد للزبون: ${result.refundAmount} ${result.currency} — المحرر لمقدم الخدمة: ${result.providerReleasedAmount} ${result.currency}`,
+    );
+    await loadAll(token);
+  }
+
   useEffect(() => {
     const t = localStorage.getItem('adminToken') ?? '';
     setToken(t);
@@ -119,6 +153,47 @@ export default function AdminPage() {
       )}
 
       <section style={{ marginTop: 24 }}>
+        <h2>النزاعات المفتوحة ({disputes.length})</h2>
+        {!loading && disputes.length === 0 && !error && (
+          <p>لا توجد نزاعات مفتوحة حاليًا.</p>
+        )}
+        {disputes.map((d) => (
+          <div
+            key={d.bookingId}
+            style={{ border: '1px solid #ddd', padding: 12, marginTop: 8 }}
+          >
+            <div>
+              <b>{d.listingTitle}</b> — المبلغ المحجوز:{' '}
+              <b>
+                {d.escrowAmount} {d.currency}
+              </b>{' '}
+              — الحالة: {bookingStatusLabel(d.status)}
+            </div>
+            <div style={{ marginTop: 4 }}>
+              الزبون: {d.customer?.fullName ?? d.customer?.phone ?? 'غير معروف'} |
+              مقدم الخدمة:{' '}
+              {d.provider?.fullName ?? d.provider?.phone ?? 'غير معروف'}
+            </div>
+            <div style={{ marginTop: 4 }}>السبب: {d.reason || 'بدون تفاصيل'}</div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+              <button
+                onClick={() => resolveDispute(d.bookingId, 'refund_customer')}
+                style={{ minHeight: 40, padding: '6px 14px' }}
+              >
+                {disputeDecisionLabel('refund_customer')}
+              </button>
+              <button
+                onClick={() => resolveDispute(d.bookingId, 'release_provider')}
+                style={{ minHeight: 40, padding: '6px 14px' }}
+              >
+                {disputeDecisionLabel('release_provider')}
+              </button>
+            </div>
+          </div>
+        ))}
+      </section>
+
+      <section style={{ marginTop: 32 }}>
         <h2>البلاغات المفتوحة ({reports.length})</h2>
         {!loading && reports.length === 0 && !error && (
           <p>لا توجد بلاغات مفتوحة حاليًا.</p>

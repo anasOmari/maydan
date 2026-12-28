@@ -56,6 +56,50 @@ class MyBookingsScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _openDispute(
+    BuildContext context,
+    WidgetRef ref,
+    String bookingId,
+  ) async {
+    final controller = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('فتح نزاع على الحجز'),
+        content: TextField(
+          controller: controller,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            labelText: 'سبب النزاع',
+            hintText: 'اشرح المشكلة بإيجاز',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('تراجع'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: const Text('إرسال النزاع'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (reason == null || !context.mounted) return;
+    final done =
+        await ref.read(cancelProvider.notifier).openDispute(bookingId, reason);
+    if (!context.mounted) return;
+    final state = ref.read(cancelProvider);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content:
+            Text(done ? (state.lastResult ?? 'تم فتح النزاع') : '${state.error}'),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final bookings = ref.watch(myBookingsProvider);
@@ -94,6 +138,7 @@ class MyBookingsScreen extends ConsumerWidget {
               final status = '${b['status'] ?? ''}';
               final currency = '${b['currency'] ?? 'JOD'}';
               final cancellable = BookingStatus.cancellableFromApi(status);
+              final disputable = BookingStatus.disputableFromApi(status);
               final refunded = recordedRefundAmount(b);
               final busy = cancelState.busyId == '${b['id']}';
               return Card(
@@ -116,17 +161,40 @@ class MyBookingsScreen extends ConsumerWidget {
                           'الاسترداد المسجّل: $refunded $currency',
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
-                      if (cancellable) ...[
+                      if (cancellable || disputable) ...[
                         const SizedBox(height: AppSpacing.md),
-                        SizedBox(
-                          height: 48,
-                          child: OutlinedButton(
-                            onPressed: busy
-                                ? null
-                                : () =>
-                                    _confirmCancel(context, ref, '${b['id']}'),
-                            child: Text(busy ? 'جاري التحميل...' : 'إلغاء الحجز'),
-                          ),
+                        Row(
+                          children: [
+                            if (cancellable)
+                              Expanded(
+                                child: SizedBox(
+                                  height: 48,
+                                  child: OutlinedButton(
+                                    onPressed: busy
+                                        ? null
+                                        : () => _confirmCancel(
+                                            context, ref, '${b['id']}'),
+                                    child: Text(
+                                        busy ? 'جاري التحميل...' : 'إلغاء الحجز'),
+                                  ),
+                                ),
+                              ),
+                            if (cancellable && disputable)
+                              const SizedBox(width: AppSpacing.sm),
+                            if (disputable)
+                              Expanded(
+                                child: SizedBox(
+                                  height: 48,
+                                  child: OutlinedButton(
+                                    onPressed: busy
+                                        ? null
+                                        : () => _openDispute(
+                                            context, ref, '${b['id']}'),
+                                    child: const Text('فتح نزاع'),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ],
                     ],

@@ -9,12 +9,17 @@ import 'package:maydan/features/bookings/presentation/my_bookings_screen.dart';
 
 class _FakeBookingsRepository implements BookingsRepository {
   bool cancelled = false;
+  bool disputed = false;
 
   @override
   Future<List<dynamic>> mine() async => [
         {
           'id': 'b-1',
-          'status': cancelled ? 'cancelled' : 'confirmed',
+          'status': disputed
+              ? 'disputed'
+              : cancelled
+                  ? 'cancelled'
+                  : 'confirmed',
           'totalAmount': '200',
           'currency': 'JOD',
           'startDate': '2026-12-30T12:00:00.000Z',
@@ -49,6 +54,19 @@ class _FakeBookingsRepository implements BookingsRepository {
       'refundAmount': 90,
       'providerReleasedAmount': 90,
       'currency': 'JOD',
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> openDispute(
+    String bookingId,
+    String reason,
+  ) async {
+    disputed = true;
+    return {
+      'bookingId': bookingId,
+      'status': 'disputed',
+      'reason': reason,
     };
   }
 

@@ -217,6 +217,18 @@ class Api {
     return _decode(res, 'Cancel booking');
   }
 
+  static Future<Map<String, dynamic>> openDispute(
+    String bookingId,
+    String reason,
+  ) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/bookings/$bookingId/dispute'),
+      headers: _headers,
+      body: jsonEncode({'reason': reason}),
+    );
+    return _decode(res, 'Open dispute');
+  }
+
   static Future<Map<String, dynamic>> registerPushToken({
     required String token,
     required String platform,

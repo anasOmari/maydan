@@ -5,6 +5,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ListingStatus } from '@prisma/client';
+import {
+  isValidDisputeDecision,
+  resolveDisputeSettlement,
+} from '../bookings/dispute.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   AUTO_SUSPEND_CONFIRMED_REPORTS_THRESHOLD,
@@ -187,6 +191,154 @@ export class AdminService {
       confirmedReportsCount,
       autoSuspended,
       listingStatus,
+    };
+  }
+
+  async openDisputes(adminId: string) {
+    await this.requireAdmin(adminId);
+    const bookings = await this.prisma.booking.findMany({
+      where: { status: 'disputed' },
+      orderBy: { updatedAt: 'asc' },
+      include: {
+        customer: { select: { id: true, phone: true, fullName: true } },
+        listing: {
+          select: {
+            id: true,
+            title: true,
+            section: true,
+            sellerId: true,
+            seller: { select: { id: true, phone: true, fullName: true } },
+          },
+        },
+        payments: true,
+      },
+    });
+
+    const disputeLogs = await this.prisma.adminAuditLog.findMany({
+      where: {
+        entity: 'booking_dispute',
+        action: 'dispute.opened',
+        entityId: { in: bookings.map((b) => b.id) },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const reasonByBooking = new Map<string, { reason: string; openedAt: string }>();
+    for (const log of disputeLogs) {
+      if (!log.entityId || reasonByBooking.has(log.entityId)) continue;
+      const details = (log.details ?? {}) as Record<string, unknown>;
+      reasonByBooking.set(log.entityId, {
+        reason: String(details.reason ?? ''),
+        openedAt: String(details.openedAt ?? log.createdAt.toISOString()),
+      });
+    }
+
+    return bookings.map((b) => {
+      const escrowAmount = b.payments
+        .filter((p) => p.status === 'held_in_escrow')
+        .reduce((sum, p) => sum + Number(p.escrowAmount ?? p.amount), 0);
+      const meta = reasonByBooking.get(b.id);
+      return {
+        bookingId: b.id,
+        status: b.status,
+        listingTitle: b.listing.title,
+        section: b.listing.section,
+        customer: b.customer,
+        provider: b.listing.seller,
+        escrowAmount,
+        currency: b.currency,
+        reason: meta?.reason ?? '',
+        openedAt: meta?.openedAt ?? b.updatedAt.toISOString(),
+      };
+    });
+  }
+
+  async resolveDispute(adminId: string, bookingId: string, decision: string) {
+    await this.requireAdmin(adminId);
+    if (!isValidDisputeDecision(decision)) {
+      throw new BadRequestException(
+        'Decision must be refund_customer or release_provider',
+      );
+    }
+
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { listing: true, payments: true },
+    });
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+    if (booking.status !== 'disputed') {
+      throw new BadRequestException('Dispute is already resolved or not open');
+    }
+
+    const heldPayments = booking.payments.filter(
+      (p) => p.status === 'held_in_escrow',
+    );
+    const escrowAmount = heldPayments.reduce(
+      (sum, p) => sum + Number(p.escrowAmount ?? p.amount),
+      0,
+    );
+    const settlement = resolveDisputeSettlement(escrowAmount, decision);
+
+    if (settlement.refundAmount > 0) {
+      await this.prisma.refund.create({
+        data: {
+          bookingId: booking.id,
+          amount: settlement.refundAmount,
+          reason: 'dispute_resolved_refund',
+        },
+      });
+    }
+
+    if (settlement.providerReleasedAmount > 0) {
+      await this.prisma.payout.create({
+        data: {
+          userId: booking.listing.sellerId,
+          bookingId: booking.id,
+          amount: settlement.providerReleasedAmount,
+          kind: 'dispute_release',
+          status: 'pending',
+        },
+      });
+    }
+
+    for (const payment of heldPayments) {
+      await this.prisma.payment.update({
+        where: { id: payment.id },
+        data: { status: settlement.nextPaymentStatus },
+      });
+    }
+
+    await this.prisma.booking.update({
+      where: { id: booking.id },
+      data: { status: settlement.nextBookingStatus },
+    });
+
+    await this.prisma.adminAuditLog.create({
+      data: {
+        adminId,
+        action: 'dispute.resolved',
+        entity: 'booking_dispute',
+        entityId: booking.id,
+        details: {
+          decision: settlement.decision,
+          escrowAmount: settlement.escrowAmount,
+          refundAmount: settlement.refundAmount,
+          providerReleasedAmount: settlement.providerReleasedAmount,
+          resolvedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    return {
+      bookingId: booking.id,
+      decision: settlement.decision,
+      status: settlement.nextBookingStatus,
+      escrowAmount: settlement.escrowAmount,
+      refundAmount: settlement.refundAmount,
+      providerReleasedAmount: settlement.providerReleasedAmount,
+      currency: booking.currency,
     };
   }
 }

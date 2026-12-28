@@ -7,6 +7,7 @@ abstract interface class BookingsRepository {
   Future<List<dynamic>> mine();
   Future<CancelPreview> cancelPreview(String bookingId);
   Future<Map<String, dynamic>> cancel(String bookingId);
+  Future<Map<String, dynamic>> openDispute(String bookingId, String reason);
   Future<Map<String, dynamic>> create({
     required String listingId,
     required DateTime startDate,
@@ -31,6 +32,10 @@ class ApiBookingsRepository implements BookingsRepository {
   @override
   Future<Map<String, dynamic>> cancel(String bookingId) =>
       Api.cancelBooking(bookingId);
+
+  @override
+  Future<Map<String, dynamic>> openDispute(String bookingId, String reason) =>
+      Api.openDispute(bookingId, reason);
 
   @override
   Future<Map<String, dynamic>> create({

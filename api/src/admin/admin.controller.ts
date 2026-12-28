@@ -34,4 +34,18 @@ export class AdminController {
   ) {
     return this.admin.resolveReport(req.user.sub, id, body?.decision);
   }
+
+  @Get('disputes/open')
+  openDisputes(@Req() req: any) {
+    return this.admin.openDisputes(req.user.sub);
+  }
+
+  @Post('disputes/:id/resolve')
+  resolveDispute(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() body: { decision: string },
+  ) {
+    return this.admin.resolveDispute(req.user.sub, id, body?.decision);
+  }
 }
