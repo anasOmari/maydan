@@ -1,23 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../application/kyc_providers.dart';
-
-const _docTypes = <String, String>{
-  'national_id': 'هوية شخصية',
-  'commercial_register': 'سجل تجاري',
-  'license': 'ترخيص مزاولة',
-};
-
-String _statusLabel(String? status) {
-  switch (status) {
-    case 'verified':
-      return 'موثّق ✓';
-    case 'rejected':
-      return 'مرفوض — ابعث مستند جديد';
-    default:
-      return 'قيد المراجعة';
-  }
-}
+import '../domain/kyc_document_type.dart';
 
 class KycScreen extends ConsumerStatefulWidget {
   const KycScreen({super.key});
@@ -69,13 +53,15 @@ class _KycScreenState extends ConsumerState<KycScreen> {
             error: (e, _) => Text('ما قدرنا نجيب حالة التوثيق: $e'),
             data: (data) {
               final docs = (data['documents'] as List?) ?? [];
+              final accountStatus =
+                  KycStatus.fromApi(data['kycStatus'] as String?);
               return Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('حالة حسابك: ${_statusLabel(data['kycStatus'] as String?)}',
+                      Text('حالة حسابك: ${accountStatus.labelAr}',
                           style: const TextStyle(
                               fontSize: 18, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 8),
@@ -84,8 +70,11 @@ class _KycScreenState extends ConsumerState<KycScreen> {
                       for (final d in docs)
                         ListTile(
                           leading: const Icon(Icons.description),
-                          title: Text(_docTypes[d['docType']] ?? '${d['docType']}'),
-                          subtitle: Text(_statusLabel(d['status'] as String?)),
+                          title: Text(KycDocumentType.labelFromApi(
+                              d['docType'] as String?)),
+                          subtitle: Text(
+                              KycStatus.fromApi(d['status'] as String?)
+                                  .labelAr),
                         ),
                     ],
                   ),
@@ -99,12 +88,13 @@ class _KycScreenState extends ConsumerState<KycScreen> {
           Wrap(
             spacing: 8,
             children: [
-              for (final entry in _docTypes.entries)
+              for (final docType in KycDocumentType.values)
                 ChoiceChip(
-                  label: Text(entry.value),
-                  selected: form.docType == entry.key,
-                  onSelected: (_) =>
-                      ref.read(kycFormProvider.notifier).pickDocType(entry.key),
+                  label: Text(docType.labelAr),
+                  selected: form.docType == docType.apiValue,
+                  onSelected: (_) => ref
+                      .read(kycFormProvider.notifier)
+                      .pickDocType(docType.apiValue),
                 ),
             ],
           ),

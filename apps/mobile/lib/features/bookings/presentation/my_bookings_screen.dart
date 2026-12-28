@@ -1,16 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../application/bookings_providers.dart';
-
-const _statusLabels = {
-  'pending_payment': 'بانتظار الدفع',
-  'confirmed': 'مؤكد',
-  'in_progress': 'جارٍ',
-  'completed': 'مكتمل',
-  'cancelled': 'ملغي',
-  'disputed': 'نزاع',
-  'refunded': 'مسترد بالكامل',
-};
+import '../domain/booking_status.dart';
 
 class MyBookingsScreen extends ConsumerWidget {
   const MyBookingsScreen({super.key});
@@ -85,8 +76,7 @@ class MyBookingsScreen extends ConsumerWidget {
               final b = items[i] as Map<String, dynamic>;
               final listing = (b['listing'] as Map?) ?? const {};
               final status = '${b['status'] ?? ''}';
-              final cancellable =
-                  status == 'pending_payment' || status == 'confirmed';
+              final cancellable = BookingStatus.cancellableFromApi(status);
               final busy = cancelState.busyId == '${b['id']}';
               return Card(
                 child: Padding(
@@ -98,7 +88,7 @@ class MyBookingsScreen extends ConsumerWidget {
                           style: const TextStyle(
                               fontSize: 17, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 6),
-                      Text('الحالة: ${_statusLabels[status] ?? status}'),
+                      Text('الحالة: ${BookingStatus.labelFromApi(status)}'),
                       Text('المبلغ: ${b['totalAmount']} ${b['currency'] ?? 'JOD'}'),
                       if (b['startDate'] != null)
                         Text('البدء: ${'${b['startDate']}'.split('T').first}'),
