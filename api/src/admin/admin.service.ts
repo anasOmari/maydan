@@ -495,6 +495,7 @@ export class AdminService {
     for (const listing of held) {
       const comparables = await this.prisma.listing.findMany({
         where: {
+          id: { not: listing.id },
           section: listing.section,
           categoryId: listing.categoryId,
           status: ListingStatus.active,
@@ -512,6 +513,9 @@ export class AdminService {
         section: listing.section,
         categoryId: listing.categoryId,
         price: Number(listing.price),
+        oldPrice:
+          listing.previousPrice == null ? null : Number(listing.previousPrice),
+        newPrice: Number(listing.price),
         currency: listing.currency,
         status: listing.status,
         median: evalResult.median,
@@ -565,9 +569,11 @@ export class AdminService {
     const nextStatus =
       decision === 'approve' ? ListingStatus.active : ListingStatus.rejected;
 
+    const oldPrice =
+      listing.previousPrice == null ? null : Number(listing.previousPrice);
     await this.prisma.listing.update({
       where: { id: listing.id },
-      data: { status: nextStatus, riskScore: 0 },
+      data: { status: nextStatus, riskScore: 0, previousPrice: null },
     });
 
     await this.prisma.adminAuditLog.create({
@@ -579,6 +585,8 @@ export class AdminService {
         details: {
           decision,
           price: Number(listing.price),
+          oldPrice,
+          newPrice: Number(listing.price),
           median: evalResult.median,
           threshold: evalResult.threshold,
           ratio: evalResult.ratio,
@@ -592,6 +600,8 @@ export class AdminService {
       decision,
       status: nextStatus,
       price: Number(listing.price),
+      oldPrice,
+      newPrice: Number(listing.price),
       median: evalResult.median,
       threshold: evalResult.threshold,
       ratio: evalResult.ratio,

@@ -11,6 +11,10 @@ abstract interface class PublishRepository {
     required num price,
     required String governorateId,
   });
+  Future<Map<String, dynamic>> updatePrice({
+    required String listingId,
+    required num price,
+  });
   Future<Map<String, dynamic>> uploadImage({
     required String listingId,
     required List<int> bytes,
@@ -45,6 +49,14 @@ class ApiPublishRepository implements PublishRepository {
       price: price,
       governorateId: governorateId,
     );
+  }
+
+  @override
+  Future<Map<String, dynamic>> updatePrice({
+    required String listingId,
+    required num price,
+  }) {
+    return Api.updateListingPrice(listingId: listingId, price: price);
   }
 
   @override

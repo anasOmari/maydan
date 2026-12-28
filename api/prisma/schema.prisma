@@ -240,6 +240,7 @@ model Listing {
   title         String
   description   String
   price         Decimal         @db.Decimal(10, 2)
+  previousPrice Decimal?        @map("previous_price") @db.Decimal(10, 2)
   priceUnit     String          @map("price_unit")
   currency      String          @default("JOD")
   status        ListingStatus   @default(pending_review)

@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -32,6 +33,12 @@ export class ListingsController {
   @Post()
   create(@Req() req: any, @Body() body: any) {
     return this.listings.create(req.user.sub, body);
+  }
+
+  @UseGuards(AuthGuard)
+  @Patch(':id/price')
+  updatePrice(@Req() req: any, @Param('id') id: string, @Body() body: any) {
+    return this.listings.updatePrice(req.user.sub, id, body);
   }
 
   @UseGuards(AuthGuard)

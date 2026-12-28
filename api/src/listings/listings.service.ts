@@ -139,6 +139,101 @@ export class ListingsService {
     };
   }
 
+  /**
+   * T40: narrowest owner-only price edit for an active approved listing.
+   * Reuses the exact T39 suspicious-price policy/queue: a cut below 40% of
+   * the section+category median (comparables = other active listings,
+   * excluding self) is held in pending_review and hidden from browse until
+   * admin resolve. Normal cuts and increases stay active. No-change is a
+   * no-op with no audit row.
+   */
+  async updatePrice(sellerId: string, listingId: string, body: any): Promise<any> {
+    const seller = await this.prisma.user.findUnique({
+      where: { id: sellerId },
+      select: { isActive: true },
+    });
+    if (seller && !seller.isActive) {
+      throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+    }
+    const listing = await this.prisma.listing.findUnique({
+      where: { id: listingId },
+    });
+    if (!listing) throw new NotFoundException('Listing not found');
+    if (listing.sellerId !== sellerId) {
+      throw new ForbiddenException('Only the owner can edit this listing');
+    }
+    if (listing.status !== ListingStatus.active) {
+      throw new BadRequestException('Only active listings can be price-edited');
+    }
+    const newPrice = Number(body?.price);
+    if (!Number.isFinite(newPrice) || newPrice <= 0) {
+      throw new BadRequestException('Price must be greater than zero');
+    }
+    const oldPrice = Number(listing.price);
+    if (newPrice === oldPrice) {
+      return {
+        ...listing,
+        price: oldPrice,
+        previousPrice:
+          listing.previousPrice == null ? null : Number(listing.previousPrice),
+        reviewMessage: null,
+        priceCheck: { flagged: false, unchanged: true },
+      };
+    }
+
+    const comparables = await this.prisma.listing.findMany({
+      where: {
+        id: { not: listing.id },
+        section: listing.section,
+        categoryId: listing.categoryId,
+        status: ListingStatus.active,
+        seller: { isActive: true },
+      },
+      select: { price: true },
+    });
+    const evaluated = evaluateListingPrice(
+      newPrice,
+      comparables.map((c) => Number(c.price)),
+    );
+    // Increases never hold: only a cut below the threshold is suspicious.
+    const priceCheck =
+      newPrice >= oldPrice
+        ? {
+            ...evaluated,
+            flagged: false,
+            riskScore: 0,
+            nextStatus: ListingStatus.active,
+          }
+        : evaluated;
+
+    const updated = await this.prisma.listing.update({
+      where: { id: listing.id },
+      data: {
+        price: newPrice,
+        previousPrice: priceCheck.flagged ? oldPrice : null,
+        status: priceCheck.nextStatus,
+        riskScore: priceCheck.riskScore,
+      },
+    });
+
+    return {
+      ...updated,
+      price: Number(updated.price),
+      previousPrice:
+        updated.previousPrice == null ? null : Number(updated.previousPrice),
+      reviewMessage: priceCheck.flagged ? priceCheck.reviewMessageAr : null,
+      priceCheck: {
+        flagged: priceCheck.flagged,
+        comparablesCount: priceCheck.comparablesCount,
+        median: priceCheck.median,
+        threshold: priceCheck.threshold,
+        ratio: priceCheck.ratio,
+        oldPrice,
+        newPrice,
+      },
+    };
+  }
+
   async uploadImage(
     sellerId: string,
     listingId: string,

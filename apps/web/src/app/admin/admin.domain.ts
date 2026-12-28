@@ -85,6 +85,8 @@ export type SuspiciousPriceListing = {
   section: string;
   categoryId: string;
   price: number;
+  oldPrice: number | null;
+  newPrice: number;
   currency: string;
   status: string;
   median: number | null;
@@ -98,6 +100,8 @@ export type ResolveSuspiciousPriceResponse = {
   decision: 'approve' | 'reject';
   status: string;
   price: number;
+  oldPrice: number | null;
+  newPrice: number;
   median: number | null;
   threshold: number | null;
   ratio: number | null;

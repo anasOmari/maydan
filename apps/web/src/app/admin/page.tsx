@@ -239,9 +239,10 @@ export default function AdminPage() {
             style={{ border: '1px solid #ddd', padding: 12, marginTop: 8 }}
           >
             <div>
-              <b>{s.title}</b> ({s.section}) — السعر:{' '}
+              <b>{s.title}</b> ({s.section}) — السعر القديم:{' '}
+              <b>{s.oldPrice ?? '-'}</b> — السعر الجديد:{' '}
               <b>
-                {s.price} {s.currency}
+                {s.newPrice} {s.currency}
               </b>{' '}
               — وسيط القسم: <b>{s.median ?? '-'}</b> — النسبة:{' '}
               <b>{s.ratio ?? '-'}</b> — الحالة: {listingStatusLabel(s.status)}

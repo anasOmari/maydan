@@ -135,3 +135,44 @@ final publishFormProvider =
     NotifierProvider<PublishFormNotifier, PublishFormState>(
   PublishFormNotifier.new,
 );
+
+/// T40 price-edit state: application layer only. The backend decides hold vs
+/// active and returns the Arabic review message; presentation shows it as-is.
+class PriceEditState {
+  final bool submitting;
+  final String? error;
+  final String? message;
+  const PriceEditState({this.submitting = false, this.error, this.message});
+}
+
+class PriceEditNotifier extends Notifier<PriceEditState> {
+  @override
+  PriceEditState build() => const PriceEditState();
+
+  Future<bool> submit({
+    required String listingId,
+    required String priceText,
+  }) async {
+    final price = num.tryParse(priceText.trim());
+    if (price == null || price <= 0) {
+      state = const PriceEditState(error: 'السعر لازم يكون رقم أكبر من صفر');
+      return false;
+    }
+    state = const PriceEditState(submitting: true);
+    try {
+      final result = await ref
+          .read(publishRepositoryProvider)
+          .updatePrice(listingId: listingId, price: price);
+      state = PriceEditState(
+        message: result['reviewMessage']?.toString() ?? 'تم تحديث السعر بنجاح.',
+      );
+      return true;
+    } catch (e) {
+      state = PriceEditState(error: '$e');
+      return false;
+    }
+  }
+}
+
+final priceEditProvider =
+    NotifierProvider<PriceEditNotifier, PriceEditState>(PriceEditNotifier.new);

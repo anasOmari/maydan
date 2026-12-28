@@ -137,6 +137,18 @@ class Api {
     return _decode(res, 'Create listing');
   }
 
+  static Future<Map<String, dynamic>> updateListingPrice({
+    required String listingId,
+    required num price,
+  }) async {
+    final res = await http.patch(
+      Uri.parse('$baseUrl/listings/$listingId/price'),
+      headers: _headers,
+      body: jsonEncode({'price': price}),
+    );
+    return _decode(res, 'Update listing price');
+  }
+
   static Future<Map<String, dynamic>> uploadListingImage({
     required String listingId,
     required List<int> bytes,
