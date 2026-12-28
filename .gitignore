@@ -8,3 +8,4 @@ build/
 .dart_tool/
 *.log
 uploads/
+backups/

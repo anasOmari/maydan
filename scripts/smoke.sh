@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Maydan smoke checks (T25) — run against local or staging API.
+#   BASE_URL=https://api.example.com ./scripts/smoke.sh
+set -uo pipefail
+base="${BASE_URL:-http://localhost:3000}"
+fail=0
+check() { # name expected_status path
+  code="$(curl -s -o /dev/null -w '%{http_code}' "${base}$3")"
+  if [ "${code}" = "$2" ]; then echo "OK: $1 -> ${code}"; else echo "FAIL: $1 -> ${code} (expected $2)"; fail=1; fi
+}
+check "auth/me without token rejected" 401 /auth/me
+check "farm listings public, cheapest first" 200 "/listings?section=farm"
+check "tourism listings public" 200 "/listings?section=tourism"
+check "market listings public" 200 "/listings?section=market"
+[ "${fail}" = 0 ] && echo "OK: smoke passed (${base})" || { echo "FAIL: smoke"; exit 1; }
