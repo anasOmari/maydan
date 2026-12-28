@@ -4,6 +4,13 @@
 const bookingExpiredMessageAr =
     'انتهت مهلة دفع هذا الحجز وتم إلغاؤه وتحرير التواريخ، يمكنك إنشاء حجز جديد';
 
+/// T50: shown when the customer already holds the maximum fresh
+/// pending_payment bookings and the API refuses a new one (429).
+/// Mirrors PENDING_LIMIT_MESSAGE_AR in the API policy. The cap itself
+/// is enforced server-side only; no counting logic lives in the app.
+const bookingPendingLimitMessageAr =
+    'وصلت إلى الحد الأقصى للحجوزات بانتظار الدفع (3 حجوزات). ادفع أحدها أو ألغه، أو انتظر انتهاء مهلة الدفع، ثم حاول مجددًا';
+
 enum BookingStatus {
   pendingPayment('pending_payment', 'بانتظار الدفع', true, false),
   confirmed('confirmed', 'مؤكد', true, true),

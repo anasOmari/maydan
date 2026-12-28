@@ -78,12 +78,16 @@ function makeHarness() {
         state.bookings.push(booking);
         return booking;
       },
-      // T49 lazy expiry inside create(): honor status + createdAt lt.
+      // T49 lazy expiry inside create(): honor status + createdAt lt,
+      // scoped by listingId or (T50) customerId.
       updateMany: async ({ where, data }: any) => {
         let count = 0;
         for (const b of state.bookings) {
           if (
-            b.listingId === where.listingId &&
+            (where.listingId === undefined ||
+              b.listingId === where.listingId) &&
+            (where.customerId === undefined ||
+              b.customerId === where.customerId) &&
             b.status === where.status &&
             b.createdAt instanceof Date &&
             b.createdAt < where.createdAt.lt
@@ -94,6 +98,16 @@ function makeHarness() {
         }
         return { count };
       },
+      // T50 pending-cap count inside create(): customer + status +
+      // createdAt gte cutoff.
+      count: async ({ where }: any) =>
+        state.bookings.filter(
+          (b) =>
+            b.customerId === where.customerId &&
+            b.status === where.status &&
+            b.createdAt instanceof Date &&
+            b.createdAt >= where.createdAt.gte,
+        ).length,
     },
   };
 
@@ -188,7 +202,7 @@ describe('Double-booking prevention (T48)', () => {
     }
   });
 
-  it('two concurrent same-date requests: exactly one succeeds, one 409, one row, lock taken twice', async () => {
+  it('two concurrent same-date requests: exactly one succeeds, one 409, one row, customer+listing locks taken per request', async () => {
     const h = makeHarness();
     const results = await Promise.allSettled([
       h.book(h.customerA, D(10), D(12)),
@@ -202,7 +216,8 @@ describe('Double-booking prevention (T48)', () => {
       ConflictException,
     );
     expect(h.state.bookings).toHaveLength(1);
-    expect(h.state.lockCalls).toBe(2);
+    // T50: each create locks the customer row, then the listing row.
+    expect(h.state.lockCalls).toBe(4);
   });
 
   it('invalid dates/quantity/guests/listingId are 400 Arabic and create nothing', async () => {

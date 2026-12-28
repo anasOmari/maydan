@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -23,12 +25,17 @@ import {
   isStalePending,
   stalePendingWhere,
 } from './booking-expiry.policy.js';
+import {
+  activePendingWhere,
+  isAtPendingLimit,
+  PENDING_LIMIT_MESSAGE_AR,
+} from './booking-pending-limit.policy.js';
 
 @Injectable()
 export class BookingsService {
   constructor(private prisma: PrismaService) {}
 
-  async create(customerId: string, body: any, now: Date = new Date()) {
+  async create(customerId: string, body: any, now?: Date) {
     const customer = await this.prisma.user.findUnique({
       where: { id: customerId },
       select: { isActive: true },
@@ -38,14 +45,24 @@ export class BookingsService {
     }
     // T48: strict dates/quantity/guests/listingId (400 Arabic) before
     // any database write; raw body values never reach Prisma.
-    const request = parseBookingRequest(body, now);
+    const request = parseBookingRequest(body, now ?? new Date());
 
     // T48: check + create in ONE transaction holding a row lock on the
     // listing (SELECT ... FOR UPDATE), so two concurrent requests for
     // the same dates cannot both pass the overlap check. The lock is
     // per-listing: other listings book in parallel.
+    // T50: the customer row is locked FIRST (consistent lock order:
+    // customer, then listing; no other path locks either row), so
+    // concurrent creates by the same customer on DIFFERENT listings
+    // serialize before the pending-cap count and cannot both pass it.
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${customerId}::uuid FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM listings WHERE id = ${request.listingId}::uuid FOR UPDATE`;
+      // T50: expiry/cap decisions use the time AFTER lock waits, so a
+      // pending that crossed the TTL while this request queued no
+      // longer counts or blocks. An injected `now` (tests) is honored
+      // exactly.
+      const at = now ?? new Date();
       const listing = await tx.listing.findUnique({
         where: { id: request.listingId },
         include: { seller: { select: { isActive: true } } },
@@ -62,9 +79,28 @@ export class BookingsService {
       // Conditional updateMany: only still-pending, older-than-TTL
       // rows move; a concurrently confirmed booking is untouched.
       await tx.booking.updateMany({
-        where: stalePendingWhere(now, { listingId: listing.id }),
+        where: stalePendingWhere(at, { listingId: listing.id }),
         data: { status: 'cancelled' },
       });
+      // T50: enforce the fresh-pending cap. The count only matches
+      // createdAt >= cutoff, so the customer's stale pendings on other
+      // listings never eat a slot (they expire via mine()/their own
+      // listing path/admin sweep, T49) and confirmed/paid/cancelled
+      // never count. Deliberately no customer-wide expiry update here:
+      // locking booking rows across listings inside create() could
+      // deadlock two customers expiring each other's stale rows under
+      // different listing locks (Codex review). Refusal writes no
+      // booking (rollback also undoes the listing expiry above — the
+      // next attempt re-expires; same as the existing T48 409 path).
+      const activePending = await tx.booking.count({
+        where: activePendingWhere(customerId, at),
+      });
+      if (isAtPendingLimit(activePending)) {
+        throw new HttpException(
+          PENDING_LIMIT_MESSAGE_AR,
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
       if (request.dates) {
         const conflict = await tx.booking.findFirst({
           where: blockingOverlapWhere(listing.id, request.dates),

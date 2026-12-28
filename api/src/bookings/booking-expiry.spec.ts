@@ -90,6 +90,9 @@ function makeHarness() {
       state.bookings.find((b) => matches(b, where)) ?? null,
     findMany: async ({ where }: any) =>
       state.bookings.filter((b) => matches(b, where)),
+    // T50 pending-cap count inside create(): same where matching.
+    count: async ({ where }: any) =>
+      state.bookings.filter((b) => matches(b, where)).length,
     create: async ({ data }: any) => {
       const booking = {
         id: `b-${state.bookings.length + 1}`,
