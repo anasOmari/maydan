@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../auth/application/auth_providers.dart';
 import '../../auth/presentation/login_screen.dart';
 import '../../bookings/presentation/my_bookings_screen.dart';
+import '../../delegate_tasks/presentation/delegate_tasks_screen.dart';
 import '../../kyc/presentation/kyc_screen.dart';
 import '../../listings/application/listings_providers.dart';
 import '../../listings/domain/section_meta.dart';
@@ -87,6 +88,12 @@ class HomeScreen extends ConsumerWidget {
             tooltip: 'حجوزاتي',
             onPressed: () =>
                 _openGuarded(context, ref, const MyBookingsScreen()),
+          ),
+          IconButton(
+            icon: const Icon(Icons.assignment_ind),
+            tooltip: 'مهام المندوب',
+            onPressed: () =>
+                _openGuarded(context, ref, const DelegateTasksScreen()),
           ),
           IconButton(
             icon: const Icon(Icons.verified_user),

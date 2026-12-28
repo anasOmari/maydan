@@ -17,6 +17,30 @@ export class BookingsController {
     return this.bookings.mine(req.user.sub);
   }
 
+  @Get('delegate/tasks')
+  delegateTasks(@Req() req: any) {
+    return this.bookings.delegateTasks(req.user.sub);
+  }
+
+  @Post(':id/assign-delegate')
+  assignDelegate(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() body: { delegateId: string },
+  ) {
+    return this.bookings.assignDelegate(req.user.sub, id, body?.delegateId);
+  }
+
+  @Post(':id/delegate/accept')
+  acceptDelegateTask(@Req() req: any, @Param('id') id: string) {
+    return this.bookings.acceptDelegateTask(req.user.sub, id);
+  }
+
+  @Post(':id/delegate/complete')
+  completeDelegateTask(@Req() req: any, @Param('id') id: string) {
+    return this.bookings.completeDelegateTask(req.user.sub, id);
+  }
+
   @Post(':id/cancel')
   cancel(@Req() req: any, @Param('id') id: string, @Body() body: any) {
     return this.bookings.cancel(req.user.sub, id, body);

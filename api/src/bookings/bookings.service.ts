@@ -1,5 +1,14 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  calculateTourismDelegateSplit,
+  TourismDelegateSplit,
+} from './commission.calculator.js';
 
 @Injectable()
 export class BookingsService {
@@ -111,6 +120,133 @@ export class BookingsService {
     };
   }
 
+  async assignDelegate(
+    officeUserId: string,
+    bookingId: string,
+    delegateUserId: string,
+  ) {
+    const cleanDelegateId =
+      typeof delegateUserId === 'string' ? delegateUserId.trim() : '';
+    if (!cleanDelegateId) {
+      throw new BadRequestException('delegateId is required');
+    }
+
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { listing: true },
+    });
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+    if (booking.listing.sellerId !== officeUserId) {
+      throw new ForbiddenException(
+        'Only the tourism office owner can assign a delegate',
+      );
+    }
+    if (booking.listing.section !== 'tourism') {
+      throw new BadRequestException(
+        'Delegate assignment is only available for tourism bookings',
+      );
+    }
+    if (booking.status !== 'confirmed') {
+      throw new BadRequestException(
+        'Booking must be confirmed before assigning a delegate',
+      );
+    }
+    if (cleanDelegateId === officeUserId) {
+      throw new BadRequestException(
+        'Tourism office owner cannot be assigned as delegate',
+      );
+    }
+
+    const delegateUser = await this.prisma.user.findUnique({
+      where: { id: cleanDelegateId },
+      include: { delegateProfile: true },
+    });
+    if (!delegateUser || !delegateUser.isActive) {
+      throw new BadRequestException('Delegate user not found or inactive');
+    }
+    if (delegateUser.delegateProfile && !delegateUser.delegateProfile.isActive) {
+      throw new BadRequestException('Delegate profile is inactive');
+    }
+
+    return this.prisma.booking.update({
+      where: { id: booking.id },
+      data: { delegateId: cleanDelegateId },
+      include: { listing: true },
+    });
+  }
+
+  async delegateTasks(delegateUserId: string) {
+    const [bookings, payouts] = await Promise.all([
+      this.prisma.booking.findMany({
+        where: { delegateId: delegateUserId },
+        orderBy: { createdAt: 'desc' },
+        include: { listing: true },
+      }),
+      this.prisma.payout.findMany({
+        where: { userId: delegateUserId, kind: 'delegate_commission' },
+      }),
+    ]);
+
+    const payoutByBooking = new Map(
+      payouts
+        .filter((p) => p.bookingId)
+        .map((p) => [p.bookingId as string, Number(p.amount)]),
+    );
+
+    return bookings.map((b) => ({
+      ...b,
+      delegatePayoutAmount: payoutByBooking.get(b.id) ?? null,
+    }));
+  }
+
+  async acceptDelegateTask(delegateUserId: string, bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { listing: true },
+    });
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+    if (booking.delegateId !== delegateUserId) {
+      throw new ForbiddenException(
+        'Only the assigned delegate can accept this task',
+      );
+    }
+    if (booking.status !== 'confirmed') {
+      throw new BadRequestException(
+        'Task can only be accepted while confirmed',
+      );
+    }
+    return this.prisma.booking.update({
+      where: { id: booking.id },
+      data: { status: 'in_progress' },
+      include: { listing: true },
+    });
+  }
+
+  async completeDelegateTask(delegateUserId: string, bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { payments: true, listing: true },
+    });
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+    if (booking.delegateId !== delegateUserId) {
+      throw new ForbiddenException(
+        'Only the assigned delegate can complete this task',
+      );
+    }
+    if (!['confirmed', 'in_progress'].includes(booking.status)) {
+      throw new BadRequestException(
+        'Task cannot be completed in its current status',
+      );
+    }
+    return this.settleCompletedBooking(booking);
+  }
+
   async complete(customerId: string, bookingId: string) {
     const booking = await this.prisma.booking.findUnique({
       where: { id: bookingId },
@@ -119,31 +255,82 @@ export class BookingsService {
     if (!booking || booking.customerId !== customerId) {
       throw new BadRequestException('Booking not found');
     }
-    if (booking.status !== 'confirmed') {
+    if (!['confirmed', 'in_progress'].includes(booking.status)) {
       throw new BadRequestException('Booking is not confirmed');
     }
+    return this.settleCompletedBooking(booking);
+  }
+
+  private async settleCompletedBooking(booking: {
+    id: string;
+    delegateId: string | null;
+    currency: string;
+    listing: { sellerId: string; section: string };
+    payments: Array<{
+      id: string;
+      status: string;
+      amount: any;
+      escrowAmount: any;
+    }>;
+  }) {
     await this.prisma.booking.update({
-      where: { id: bookingId },
+      where: { id: booking.id },
       data: { status: 'completed' },
     });
+
+    let settlement: TourismDelegateSplit | null = null;
+
     for (const payment of booking.payments) {
-      if (payment.status === 'held_in_escrow') {
-        await this.prisma.payment.update({
-          where: { id: payment.id },
-          data: { status: 'released' },
+      if (payment.status !== 'held_in_escrow') continue;
+      await this.prisma.payment.update({
+        where: { id: payment.id },
+        data: { status: 'released' },
+      });
+
+      const grossAmount = Number(payment.amount);
+      const netAmount = Number(payment.escrowAmount ?? payment.amount);
+
+      if (booking.listing.section === 'tourism' && booking.delegateId) {
+        settlement = calculateTourismDelegateSplit({ grossAmount, netAmount });
+        await this.prisma.payout.create({
+          data: {
+            userId: booking.delegateId,
+            bookingId: booking.id,
+            amount: settlement.delegateCommission,
+            kind: 'delegate_commission',
+            status: 'pending',
+          },
         });
         await this.prisma.payout.create({
           data: {
             userId: booking.listing.sellerId,
             bookingId: booking.id,
-            amount: payment.escrowAmount ?? payment.amount,
+            amount: settlement.officeRemainder,
+            kind: 'tourism_office_net',
+            status: 'pending',
+          },
+        });
+      } else {
+        await this.prisma.payout.create({
+          data: {
+            userId: booking.listing.sellerId,
+            bookingId: booking.id,
+            amount: netAmount,
             kind: 'booking_escrow',
             status: 'pending',
           },
         });
       }
     }
-    return { bookingId, status: 'completed', escrow: 'released' };
+
+    return {
+      bookingId: booking.id,
+      status: 'completed',
+      escrow: 'released',
+      ...(settlement
+        ? { settlement: { ...settlement, currency: booking.currency } }
+        : {}),
+    };
   }
 
   async review(customerId: string, bookingId: string, body: any) {

@@ -220,4 +220,34 @@ class Api {
     );
     return _decode(res, 'Register push token');
   }
+
+  static Future<List<dynamic>> delegateTasks() async {
+    final res = await http.get(
+      Uri.parse('$baseUrl/bookings/delegate/tasks'),
+      headers: _headers,
+    );
+    if (res.statusCode != 200) {
+      throw Exception('Delegate tasks failed ${res.statusCode}');
+    }
+    final data = jsonDecode(res.body);
+    return data is List ? data : (data['items'] ?? []);
+  }
+
+  static Future<Map<String, dynamic>> acceptDelegateTask(
+      String bookingId) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/bookings/$bookingId/delegate/accept'),
+      headers: _headers,
+    );
+    return _decode(res, 'Accept delegate task');
+  }
+
+  static Future<Map<String, dynamic>> completeDelegateTask(
+      String bookingId) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/bookings/$bookingId/delegate/complete'),
+      headers: _headers,
+    );
+    return _decode(res, 'Complete delegate task');
+  }
 }

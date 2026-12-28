@@ -1,36 +1,37 @@
-DONE taskId=T33
-Result: Cloudflare + sooqflare.com launch plan documented in `docs/LAUNCH_AUTOMATION.md`, production CORS restricted strictly to `sooqflare.com` domains (`api/src/core/cors.config.ts`), optional `SUPABASE_CDN_URL` added to `StorageService`, `.env.production.example` updated (17/17 vars matched), Docker images (`maydan-api`, `maydan-web`) built and verified with degraded `/health` and production CORS checks, and all builds, tests, security audit, and quality gate checks passed. No live deployment claimed; Anas's 4 account steps remain documented.
+DONE taskId=T34
+Result: Tourism delegate journey & 15% net commission split implemented cleanly on existing Prisma models (no duplicate models/endpoints): office assigns confirmed tourism booking to delegate, delegate accepts/completes, completion settles escrow into auditable `Payout` rows (15% delegate + remainder tourism office) with strict 401/403 enforcement, plus Flutter Feature-First + Riverpod `DelegateTasksScreen` in Arabic RTL. All builds, tests, security audit, and quality gate checks passed. No live deployment claimed.
 
-## Step 1: Domain & Cloudflare Plan (`sooqflare.com`)
-- DNS records documented in `docs/LAUNCH_AUTOMATION.md`: `api.sooqflare.com` (Railway API), `admin.sooqflare.com` (Railway Web), `@` root and `www.sooqflare.com` (Railway Web), plus optional `cdn.sooqflare.com` (Cloudflare-proxied Supabase Storage CDN via `SUPABASE_CDN_URL`).
-- Cloudflare SSL/TLS: **Full (strict)** + Always Use HTTPS + Automatic HTTPS Rewrites + HSTS.
-- Production CORS (`api/src/core/cors.config.ts`): restricted strictly to `https://sooqflare.com`, `https://www.sooqflare.com`, `https://admin.sooqflare.com`, `https://api.sooqflare.com` (or `CORS_ORIGINS` allowlist).
-  - Verified live against `maydan-api` Docker container (`NODE_ENV=production`):
-    - `Origin: https://admin.sooqflare.com` → `Access-Control-Allow-Origin: https://admin.sooqflare.com`
-    - `Origin: https://evil.example.com` → blocked (no `Access-Control-Allow-Origin` header).
+## Step 1: Audit of Existing Schema & Code
+- **Already existed in `api/prisma/schema.prisma` (reused with zero schema duplication):**
+  - `TourismOfficeProfile`, `DelegateProfile`, `Booking` (already had `delegateId` and `BookingStatus.in_progress`), `Payment` (already had `amount` gross and `escrowAmount` net after platform commission), `CommissionRate` (seeded `tourism` `basic` = 10%, `pro` = 8%), and `Payout` (`userId`, `bookingId`, `amount`, `kind`, `status`).
+- **What was missing (implemented in T34):**
+  - Pure domain calculator (`api/src/bookings/commission.calculator.ts`) for 15% delegate split on net after platform commission.
+  - Endpoints on `BookingsController` (`GET /bookings/delegate/tasks`, `POST /bookings/:id/assign-delegate`, `POST /bookings/:id/delegate/accept`, `POST /bookings/:id/delegate/complete`) with strict ownership checks (403 non-owner/non-assignee, 401 unauthenticated).
+  - Shared `settleCompletedBooking` in `BookingsService` recording both `delegate_commission` and `tourism_office_net` `Payout` rows.
+  - Flutter Feature-First + Riverpod `delegate_tasks` feature (`domain/`, `data/`, `application/`, `presentation/`) + navigation button in `HomeScreen`.
 
-## Step 2 & 3: Automation Audit Evidence (Real Numbers)
-- Docker builds:
-  - `maydan-api:latest`: **648MB** (`528e443b13ea`)
-  - `maydan-web:latest`: **891MB** (`f9614da0b23f`)
-- Env audit: **17/17** template vars in `.env.production.example` accounted for (`CORS_ORIGINS` and `SUPABASE_CDN_URL` added), **0** code vars missing.
-- API without Firebase/Supabase keys (Docker `NODE_ENV=production`):
-  - `GET /health` → `HTTP 200`: `{"status":"ok","database":"up","services":{"storage":{"provider":"supabase","status":"degraded"},"push":{"provider":"fcm","status":"degraded"}}}` (no crash).
-- `api`: `npm run build` OK; `npm test` OK (**4 test files, 7 tests passed**).
+## Step 4: Verified Real Numbers & Security Tests (`api/src/bookings/delegate.spec.ts`)
+- **Full money example (real test output):**
+  - Gross booking total: **200.00 JOD**
+  - Tourism platform commission (10% `basic`): **20.00 JOD**
+  - Net held in escrow (`escrowAmount`): **180.00 JOD**
+  - Delegate commission (15% of net → `Payout` `kind: "delegate_commission"`): **27.00 JOD**
+  - Tourism office remainder (`Payout` `kind: "tourism_office_net"`): **153.00 JOD**
+  - Audit invariant: `20 + 27 + 153 = 200` JOD.
+- **401 Unauthorized:** verified via HTTP `supertest` without Bearer token on all 4 delegate endpoints (`GET /bookings/delegate/tasks`, `POST /bookings/:id/assign-delegate`, `POST /bookings/:id/delegate/accept`, `POST /bookings/:id/delegate/complete`).
+- **403 Forbidden:** verified via `ForbiddenException` for non-owner calling `assignDelegate` and non-assigned user calling `acceptDelegateTask` or `completeDelegateTask`.
+
+## Build & Test Evidence
+- `api`: `npm run build` OK; `npm test` OK (**5 test files, 10 tests passed**).
 - `apps/web`: `npm run build` OK (Next.js 16.5.3, routes `/`, `/_not-found`, `/admin`).
-- `apps/mobile`: `flutter analyze` OK (`No issues found!`); `flutter test` OK (**1 test passed**); `flutter build web` OK (**39.1s**).
+- `apps/mobile`: `flutter analyze` OK (`No issues found!`); `flutter test` OK (**3 tests passed**, including `delegate_tasks_test.dart` empty + task card RTL tests); `flutter build web` OK (**63.6s**).
 
 ## Quality Gate Evidence
 - `grep -rn "setState" lib/features`: `OK: no setState`
 - `find lib -maxdepth 1 -name "*.dart"`: `lib/main.dart` only
-- `grep -rn "^const _" lib/features/*/presentation`: `OK: presentation pure`
+- `grep -rn "^const _" lib/features/*/presentation`: `OK: presentation pure` (zero business constants/commission numbers in presentation)
 - `flutter analyze`: `No issues found!`
 - `scripts/security-audit.sh`: `OK: security audit passed` (0 high/critical runtime vulns in `api` and `apps/web`, 0 secret-like patterns, `.env`/backups untracked).
 
-## Deployment Status & Remaining Account Steps (Anas Only)
-- **No live deployment has been performed yet.** Only local + Docker verification was executed.
-- Remaining account steps documented in `docs/LAUNCH_AUTOMATION.md`:
-  1. **Supabase**: create `maydan` project, copy Pooler `DATABASE_URL` + `DIRECT_URL` + `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`, create public bucket `listing-images`.
-  2. **Firebase**: create `maydan` project, generate Service Account JSON (`FIREBASE_SERVICE_ACCOUNT_JSON`), download `google-services.json` / `GoogleService-Info.plist`.
-  3. **Railway**: connect `anasOmari/maydan` (`main`), create `api` (`api.sooqflare.com`) and `web` (`admin.sooqflare.com`, `sooqflare.com`, `www.sooqflare.com`), paste env vars, run `npx prisma migrate deploy` once against `DIRECT_URL`.
-  4. **Cloudflare**: add `sooqflare.com` CNAME records (`api`, `admin`, `@`, `www`, optional `cdn`), set SSL/TLS to **Full (strict)**, and verify `GET https://api.sooqflare.com/health`.
+## Deployment Status
+- **No live deployment performed.** Live deployment remains waiting on Anas's 4 account steps (Supabase, Firebase, Railway, Cloudflare) documented in `docs/LAUNCH_AUTOMATION.md`.
