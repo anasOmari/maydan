@@ -12,7 +12,9 @@ import {
   isValidJordanPhone,
   OTP_INVALID_PHONE_MESSAGE_AR,
   OTP_RATE_LIMIT_MESSAGE_AR,
+  OTP_SMS_UNAVAILABLE_MESSAGE_AR,
   otpRequestWindowStart,
+  resolveOtpDelivery,
   shouldLogOtpCode,
 } from './otp-abuse.policy.js';
 import { TokenService } from './token.service.js';
@@ -43,6 +45,12 @@ export class AuthService {
       throw new BadRequestException(OTP_INVALID_PHONE_MESSAGE_AR);
     }
     const normalized = phone.trim();
+    // T70: production has no SMS adapter yet — refuse Arabic 503
+    // before any DB read/write: no OTP row, no code in any log,
+    // no false {sent:true}.
+    if (!resolveOtpDelivery().allowed) {
+      throw new HttpException(OTP_SMS_UNAVAILABLE_MESSAGE_AR, 503);
+    }
     await this.assertPhoneNotBanned(normalized);
     const code = String(randomInt(100000, 1000000));
     // T51: count + create under a per-phone advisory lock so parallel

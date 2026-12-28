@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable } from '@nestjs/common';
 import {
   BOOKING_EXPIRED_MESSAGE_AR,
   isStalePending,
@@ -6,6 +6,10 @@ import {
   stalePendingWhere,
 } from '../bookings/booking-expiry.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  PAYMENT_UNAVAILABLE_MESSAGE_AR,
+  resolvePaymentGateway,
+} from './payment-gateway.policy.js';
 import {
   COMMISSION_RATE_MISSING_MESSAGE_AR,
   resolveCommissionPlan,
@@ -16,6 +20,12 @@ export class PaymentsService {
   constructor(private prisma: PrismaService) {}
 
   async payBooking(customerId: string, bookingId: string, now: Date = new Date()) {
+    // T69: production has no real gateway adapter yet — refuse
+    // Arabic 503 before ANY read/write, so no payment row is
+    // created and the booking is untouched (zero state change).
+    if (!resolvePaymentGateway().allowed) {
+      throw new HttpException(PAYMENT_UNAVAILABLE_MESSAGE_AR, 503);
+    }
     const booking = await this.prisma.booking.findUnique({
       where: { id: bookingId },
       include: { listing: true },

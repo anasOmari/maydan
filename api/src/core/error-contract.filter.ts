@@ -5,6 +5,7 @@ import {
   HttpException,
 } from '@nestjs/common';
 import { normalizeError } from './error-contract.policy.js';
+import { securityHeadersHandler } from './security-headers.policy.js';
 import {
   REQUEST_ID_HEADER,
   resolveRequestId,
@@ -50,4 +51,25 @@ export class ErrorContractFilter implements ExceptionFilter {
         }),
       );
   }
+}
+
+/**
+ * T68/T71: errors raised outside Nest's filter (static assets, body
+ * parser — e.g. 413 over the JSON limit) still leave in the one
+ * contract shape with security headers, never Express HTML.
+ * Wired in main.ts after static assets.
+ */
+export function expressErrorHandler(err: any, req: any, res: any, next: any): void {
+  if (res.headersSent) return next(err);
+  securityHeadersHandler(req, res, () => undefined);
+  const status = Number.isInteger(err?.status) ? err.status : 500;
+  const requestId = resolveRequestId(req.requestId);
+  req.requestId = requestId;
+  res.setHeader(REQUEST_ID_HEADER, requestId);
+  res.status(status).json(
+    normalizeError(status, undefined, {
+      requestId,
+      path: sanitizePath(req.originalUrl ?? req.url ?? '/'),
+    }),
+  );
 }

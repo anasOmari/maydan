@@ -1,24 +1,27 @@
-DONE taskId=T68
-Batch T66+T67+T68 in ONE push (batching to cut permission cards). T67/T68 chosen as launch-readiness gaps after repo audit (no /ready, /health DB check had no timeout, no ExceptionFilter/unified error contract in api/src — only in skill docs): T67 deep readiness, T68 unified API error contract. Executed by Muse here; Codex via stdin/stdout for code review (it cannot edit files on this VM — disclosed); its 5 findings were fixed (5xx Arabic-message/whitelist leak, token-in-path log redaction + exception-name whitelist, double log/id on /uploads fallthrough, single-flight DB check so hung probes cannot pile up queries, Express-level error handler for static/body-parser errors). No Flutter change needed (backend-only batch; Riverpod/Feature-First/presentation purity untouched, no setState in batch). No live deployment or real payment claimed; launch waits Anas's 4 account steps (Supabase, Firebase, Railway, Cloudflare/sooqflare.com) + SMS/payment.
+DONE taskId=T71
+Batch T69+T70+T71 in ONE push (launch-readiness guards). Verified current code first: T70's no-prod-logging already existed (shouldLogOtpCode, T51) but production still created OTP rows nobody could receive; T69 mock payment and T71 headers/body-limit were fully open. No Flutter/web change needed (backend-only; Riverpod/Feature-First/presentation purity untouched, no setState in batch). No live deployment, real payment, or SMS claimed; launch waits Anas's 4 account steps (Supabase, Firebase, Railway, Cloudflare/sooqflare.com) + SMS/payment adapters — these guards are exactly what makes that wait safe.
 
-## T66 — سجلات منظمة ومعرّف طلب لكل استدعاء
-- Gap: no request-id or structured logging; tracing a launch error would be guesswork.
-- `api/src/core/request-log.policy.ts` (new, single source): valid incoming `x-request-id` respected (8-128 safe chars), otherwise UUID generated; path sanitized (query stripped, token/JWT-like segments redacted, UUIDs kept); one JSON log line per request {ts,level,msg,requestId,method,path,status,durationMs} — never headers/bodies/query/tokens.
-- `request-log.middleware.ts`: runs before guards (401/429 also carry id + log line), sets `x-request-id` response header, idempotent so /uploads fallthrough to Nest never double-logs or re-ids; same handler wired in main.ts for static /uploads, whose 429 body now carries requestId.
-- Spec `request-log.spec.ts` (2 tests).
+## T69 — mock payment impossible in production
+- Gap: payments.service.ts wrote gateway:'mock' held_in_escrow — in production that confirms bookings for free and fakes escrow money.
+- `api/src/payments/payment-gateway.policy.ts` (new, single source): mock allowed only outside production. Production refuses until a real gateway adapter (CliQ/card) is implemented and wired there; PAYMENT_GATEWAY/PAYMENT_GATEWAY_API_KEY are reserved names — setting them alone does NOT enable prod payments (env vars cannot charge anyone).
+- `payBooking` checks the guard before ANY read/write: Arabic 503 «الدفع غير متاح حاليًا، جرّب بعد شوي.» with zero payment rows and zero booking change. Non-production unchanged.
+- Spec `payment-gateway.spec.ts` (3 tests): policy matrix incl. env-claims-still-refused, prod 503 with reads=0/writes=0/booking still pending_payment, dev mock held_in_escrow still works.
 
-## T67 — فحص جاهزية عميق /ready
-- Gap: /health awaited the DB with no timeout (a hung DB hangs the probe), no readiness gate, no latency/uptime.
-- `api/src/core/health.policy.ts` (new, single source): DB check raced against 2000ms timeout with latency; single-flight wrapper bounds concurrent probes to ONE underlying query even while hung (Prisma query itself cannot be cancelled — disclosed); readiness = DB up, optional storage/push degraded reported without secrets and never blocking.
-- `app.controller.ts`: /health shape backward compatible + dbLatencyMs/uptimeSec, timeout-bounded; new GET /ready returns ready/not_ready body, 503 when DB down/timed out. /ready rate-limit exempt like /health.
-- Spec `health.spec.ts` (2 tests) + ready up/down test in `app.controller.spec.ts`.
+## T70 — OTP never logged in production, no fake {sent:true}
+- Already true: code logged only when NODE_ENV != production. Gap: production created the OTP row and answered {sent:true} although no SMS provider exists — every user locked out, success claimed.
+- `otp-abuse.policy.ts`: `resolveOtpDelivery` — dev_log outside production; production refused until a real SMS adapter is wired there; SMS_PROVIDER/SMS_API_KEY reserved, setting them alone does not enable prod OTP.
+- `requestOtp` checks after phone-shape validation, before any DB read/write: Arabic 503 «خدمة رمز التحقق غير متاحة حاليًا، جرّب بعد شوي.», no OTP row, no lock, code never logged. Dev unchanged (row + log line).
+- Spec: +3 tests in `otp-abuse.spec.ts` (policy matrix, prod 503 with 0 rows/0 locks/console.log never called, dev row+log unchanged).
 
-## T68 — عقد أخطاء API موحد
-- Gap: error shapes varied (string vs object vs Nest default English); no requestId in error bodies.
-- `api/src/core/error-contract.policy.ts` (new, single source): every error {statusCode, code, message (Arabic), requestId, timestamp, path}; Arabic 4xx messages pass through, framework English becomes Arabic fallback (original in details, 4xx only), validation arrays become Arabic message + details; every 5xx is generic Arabic — internal messages/stacks dropped, health fields whitelisted AND value-validated (nested secrets cannot smuggle through).
-- `error-contract.filter.ts` APP_FILTER in app.module; 5xx logs server-side JSON {requestId,status,errorName-whitelisted} only. Express error handler in main.ts covers static/body-parser errors outside Nest's filter.
-- Spec `error-contract.spec.ts` (2 tests). `scripts/smoke.sh`: /ready 200, x-request-id header, 404 contract body with requestId.
+## T71 — security headers + JSON body size limit
+- `api/src/core/security-headers.policy.ts` (new, single source, no new deps): X-Content-Type-Options nosniff, X-Frame-Options DENY, Referrer-Policy no-referrer, CSP default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none', Permissions-Policy camera/mic/geolocation off. Idempotent handler wired in AppModule (all Nest routes, before guards) and in main.ts for static /uploads; x-powered-by disabled in main.ts and stripped by the handler.
+- `main.ts`: useBodyParser json+urlencoded limit 256kb (file uploads keep their own 5MB multer limit). Oversized body -> 413 in the T68 contract: code PAYLOAD_TOO_LARGE, Arabic message, requestId. Express error handler extracted to `expressErrorHandler` (error-contract.filter.ts) so main.ts and tests share one implementation; it also sets security headers on parser/static errors.
+- Error contract: 413 fallback/code added; the two T69/T70 Arabic 503 messages are the ONLY specific 5xx messages allowed through (exact-string whitelist defined in error-contract.policy.ts, re-exported by feature policies) — any other 5xx stays generic, no internal leak.
+- Spec `security-headers.spec.ts` (5 tests): header values, handler once-only + x-powered-by strip, 256kb + 413 contract, safe-503 whitelist vs leak, and HTTP-level supertest with main.ts wiring order: 300KB JSON -> real 413 Arabic contract + headers + no x-powered-by; prod OTP request -> real 503 Arabic + headers.
 
-## Proof (real numbers)
-Real policy code executed on this VM (Node type-stripping): 30/30 passed (23 + 7 Codex-finding regressions) — valid id kept, space/newline/200-char ids regenerated, UUID generated, query token stripped, JWT/long path segments redacted while UUID kept, log levels info/warn/error, hung DB check timed out at 30ms (test timeout), 5 concurrent hung probes = 1 underlying query, ready with degraded optional services, not_ready on DB down, /ready rate-exempt, Arabic 409/429 passthrough with code+requestId, English 404 -> Arabic fallback, 500/503 no secret/stack leak, nested services secret dropped, invalid health values dropped, validation array -> Arabic + 2 details, unknown error -> 500 generic. smoke.sh bash syntax OK.
-NOT verified here: Nest build/unit tests/CI (no node_modules on this VM; CI is the pending gate), live /ready against a real database, deployment, SMS, payment. Quality gate: rules pack respected (backend-only; no Flutter/setState change), single-source policies, Arabic RTL-facing messages, no secrets logged or returned.
+## Proof (real numbers, this VM)
+- api: nest build OK; full vitest 183/183 passed, 41 files (172 before batch + 11 new).
+- mobile: flutter analyze "No issues found"; flutter test 14/14; flutter build web OK (Flutter 3.50.4).
+- web: next build OK (routes /, /_not-found, /admin static).
+- Quality gate greps: no setState in lib/features, only main.dart at lib root, no top-level const maps in presentation, no tracked .env/backups. Only console.log in api/src is the dev-only OTP line behind shouldLogOtpCode.
+- NOT verified: live boot against a real database (no Postgres on this VM; boot stops at Prisma $connect — HTTP behavior proven via supertest instead), real SMS/payment (no adapters/accounts yet — by design refused in prod), deployment. CI on this push is the next gate.

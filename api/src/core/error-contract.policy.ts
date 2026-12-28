@@ -12,6 +12,7 @@ const FALLBACK_AR: Record<number, string> = {
   403: 'ما عندك صلاحية لهذا الإجراء.',
   404: 'المطلوب غير موجود.',
   409: 'تعارض مع الحالة الحالية، حدّث الصفحة وحاول مرة ثانية.',
+  413: 'الطلب كبير أكثر من اللازم، صغّر حجم البيانات وحاول مرة ثانية.',
   422: 'البيانات غير صالحة.',
   429: 'طلبات كثيرة بسرعة، جرّب بعد شوي.',
   500: 'صار خطأ عندنا، جرّب بعد شوي.',
@@ -20,13 +21,26 @@ const FALLBACK_AR: Record<number, string> = {
 };
 const CODE: Record<number, string> = {
   400: 'BAD_REQUEST', 401: 'UNAUTHORIZED', 403: 'FORBIDDEN',
-  404: 'NOT_FOUND', 409: 'CONFLICT', 422: 'UNPROCESSABLE',
+  404: 'NOT_FOUND', 409: 'CONFLICT', 413: 'PAYLOAD_TOO_LARGE', 422: 'UNPROCESSABLE',
   429: 'TOO_MANY_REQUESTS', 500: 'INTERNAL_ERROR',
   502: 'BAD_GATEWAY', 503: 'SERVICE_UNAVAILABLE',
 };
 // Only these extra fields may ride along on a 5xx (health/readiness).
 const SAFE_5XX_KEYS = ['status', 'database', 'services', 'dbLatencyMs', 'dbTimedOut', 'uptimeSec'];
 const hasArabic = (s: string) => /[\u0600-\u06FF]/.test(s);
+
+// T69/T70: the ONLY specific 5xx messages allowed through — exact
+// strings defined here (single source), re-exported by the feature
+// policies. Any other 5xx message stays generic, so internals and
+// config still cannot leak through a crafted exception.
+export const PAYMENT_UNAVAILABLE_MESSAGE_AR =
+  'الدفع غير متاح حاليًا، جرّب بعد شوي.';
+export const OTP_SMS_UNAVAILABLE_MESSAGE_AR =
+  'خدمة رمز التحقق غير متاحة حاليًا، جرّب بعد شوي.';
+const SAFE_503_MESSAGES: ReadonlySet<string> = new Set([
+  PAYMENT_UNAVAILABLE_MESSAGE_AR,
+  OTP_SMS_UNAVAILABLE_MESSAGE_AR,
+]);
 
 export interface ErrorContext {
   requestId: string;
@@ -55,7 +69,12 @@ export function normalizeError(
   const fallback = FALLBACK_AR[statusCode] ?? (statusCode >= 500 ? FALLBACK_AR[500] : FALLBACK_AR[400]);
   // Arabic passes only on 4xx; every 5xx is the generic fallback so
   // no internal detail rides along in a crafted message.
-  const message = single && hasArabic(single) && statusCode < 500 ? single : fallback;
+  const message =
+    single && hasArabic(single) && statusCode < 500
+      ? single
+      : statusCode === 503 && single && SAFE_503_MESSAGES.has(single)
+        ? single
+        : fallback;
   const body: Record<string, unknown> = {
     statusCode,
     code: CODE[statusCode] ?? `HTTP_${statusCode}`,

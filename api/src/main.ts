@@ -8,14 +8,23 @@ import { validateEnv } from './core/env.policy.js';
 import { getGlobalRateLimiter } from './core/rate-limit.guard.js';
 import { RATE_LIMIT_MESSAGE_AR } from './core/rate-limit.policy.js';
 import { requestLogHandler } from './core/request-log.middleware.js';
-import { normalizeError } from './core/error-contract.policy.js';
-import { resolveRequestId, sanitizePath } from './core/request-log.policy.js';
+import { expressErrorHandler } from './core/error-contract.filter.js';
+import {
+  JSON_BODY_LIMIT,
+  securityHeadersHandler,
+} from './core/security-headers.policy.js';
 
 async function bootstrap() {
   // T64: fail fast on bad/missing production env (names only, no
   // secret values in the error) before opening any port.
   const env = validateEnv(process.env);
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // T71: no framework fingerprint; JSON/urlencoded bodies capped
+  // (file uploads keep their own 5MB multer limit). Oversized
+  // bodies surface as 413 through the T68 error handler below.
+  app.disable('x-powered-by');
+  app.useBodyParser('json', { limit: JSON_BODY_LIMIT });
+  app.useBodyParser('urlencoded', { limit: JSON_BODY_LIMIT, extended: true });
   // T64: SIGTERM/SIGINT run module destroy hooks (Prisma disconnect)
   // instead of dropping in-flight requests on deploy/restart.
   app.enableShutdownHooks();
@@ -31,7 +40,7 @@ async function bootstrap() {
   // Static files bypass Nest guards, so rate-limit /uploads with the
   // same shared limiter before serving them.
   const limiter = getGlobalRateLimiter();
-  app.use('/uploads', requestLogHandler, (req: any, res: any, next: any) => {
+  app.use('/uploads', securityHeadersHandler, requestLogHandler, (req: any, res: any, next: any) => {
     const r = limiter.hit(String(req.ip ?? req.socket?.remoteAddress ?? 'unknown'));
     if (!r.allowed) {
       res.setHeader('Retry-After', String(r.retryAfterSec));
@@ -40,19 +49,8 @@ async function bootstrap() {
     return next();
   });
   app.useStaticAssets(uploadsDir, { prefix: '/uploads/' });
-  // T68: errors raised outside Nest's filter (static assets, body
-  // parser) still leave in the one contract shape, never Express HTML.
-  app.use((err: any, req: any, res: any, next: any) => {
-    if (res.headersSent) return next(err);
-    const status = Number.isInteger(err?.status) ? err.status : 500;
-    const requestId = resolveRequestId(req.requestId);
-    req.requestId = requestId;
-    res.setHeader('x-request-id', requestId);
-    return res.status(status).json(normalizeError(status, undefined, {
-      requestId,
-      path: sanitizePath(req.originalUrl ?? req.url ?? '/'),
-    }));
-  });
+  // T68/T71: static/body-parser errors (incl. 413) in contract shape.
+  app.use(expressErrorHandler);
   await app.listen(env.port);
 }
 await bootstrap();

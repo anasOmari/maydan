@@ -1,3 +1,5 @@
+import { OTP_SMS_UNAVAILABLE_MESSAGE_AR } from '../core/error-contract.policy.js';
+
 /**
  * T51: OTP request abuse cap — single source of truth.
  *
@@ -37,4 +39,32 @@ export function isAtOtpRequestLimit(requestsInWindow: number): boolean {
 /** Dev keeps the code in the log (no SMS provider yet); production never. */
 export function shouldLogOtpCode(nodeEnv: string | undefined): boolean {
   return nodeEnv !== 'production';
+}
+
+/**
+ * T70: OTP delivery guard. Dev logs the code (no SMS provider yet)
+ * and production NEVER logs it (shouldLogOtpCode above) — but in
+ * production that also means nobody receives the code: creating the
+ * row and answering {sent:true} would lock every user out while
+ * claiming success. So production refuses Arabic 503 before any
+ * OTP row exists, until a real SMS adapter is implemented and wired
+ * here. SMS_PROVIDER / SMS_API_KEY are reserved names for that
+ * adapter: setting them alone does not enable production OTP,
+ * because env vars cannot send an SMS — code must.
+ */
+export { OTP_SMS_UNAVAILABLE_MESSAGE_AR };
+
+export interface OtpDeliveryDecision {
+  allowed: boolean;
+  channel: 'dev_log' | null;
+  reason: 'dev_log_non_production' | 'no_sms_adapter';
+}
+
+export function resolveOtpDelivery(
+  env: Record<string, string | undefined> = process.env,
+): OtpDeliveryDecision {
+  if ((env.NODE_ENV ?? '').trim() !== 'production') {
+    return { allowed: true, channel: 'dev_log', reason: 'dev_log_non_production' };
+  }
+  return { allowed: false, channel: null, reason: 'no_sms_adapter' };
 }
