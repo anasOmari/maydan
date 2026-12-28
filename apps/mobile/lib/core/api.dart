@@ -6,7 +6,10 @@ import 'storage/token_storage.dart';
 /// storage (Keychain/Keystore) and is cached in memory only after
 /// [init] loads it at startup; it is never kept in plain preferences.
 class Api {
-  static const baseUrl = 'http://localhost:3000';
+  static const baseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'http://localhost:3000',
+  );
   static final TokenStorage _storage = SecureTokenStorage();
   static String? _token;
   static String? _phone;
