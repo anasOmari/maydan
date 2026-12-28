@@ -54,6 +54,13 @@ describe('Arabic search normalization (T46)', () => {
       });
       if (!hit) return false;
     }
+    // T56: daily-cap count filters createdAt > window start; seeded rows
+    // carry old timestamps, so they must not count against the cap.
+    if (
+      where.createdAt?.gt !== undefined &&
+      !(l.createdAt > where.createdAt.gt)
+    )
+      return false;
     if (where.price?.gte !== undefined && l.price < where.price.gte)
       return false;
     if (where.price?.lte !== undefined && l.price > where.price.lte)
@@ -62,6 +69,10 @@ describe('Arabic search normalization (T46)', () => {
   };
 
   const prismaMock = {
+    // CI fix: later tasks wrapped writes in $transaction with advisory
+    // locks; run the callback against this same mock.
+    $transaction: async (fn: any) => fn(prismaMock),
+    $queryRaw: async () => [],
     user: {
       findUnique: async ({ where }: any) => ({
         id: where.id,

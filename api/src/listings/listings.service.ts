@@ -536,7 +536,7 @@ export class ListingsService {
       },
     });
 
-    let listingStatus = listing.status;
+    let listingStatus: ListingStatus = listing.status;
     if (stolenCheck.flagged) {
       // Conditional hold: never resurrect a listing an admin rejected
       // or archived while this upload was in flight.

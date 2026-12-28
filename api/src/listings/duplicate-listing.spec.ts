@@ -48,6 +48,10 @@ describe('Duplicate listing hold (T41)', () => {
     };
 
     const prismaMock = {
+      // CI fix: later tasks wrapped writes in $transaction with advisory
+      // locks; run the callback against this same mock.
+      $transaction: async (fn: any) => fn(prismaMock),
+      $queryRaw: async () => [],
       userRole: {
         findFirst: async ({ where }: any) =>
           where.userId === adminId

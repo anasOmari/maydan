@@ -109,12 +109,12 @@ class Api {
       'section': section,
       'page': '$page',
       'limit': '$limit',
-      if (q != null) 'q': q,
+      'q': ?q,
       if (minPrice != null) 'minPrice': priceText(minPrice),
       if (maxPrice != null) 'maxPrice': priceText(maxPrice),
       // T47: default cheapest-first request stays byte-identical;
       // sort is sent only for an explicit non-default choice.
-      if (sort != null) 'sort': sort,
+      'sort': ?sort,
       if (verifiedOnly) 'verifiedOnly': 'true',
     });
     final res = await http.get(uri);

@@ -151,6 +151,8 @@ function makeHarness() {
           : null,
     },
     commissionRate: { findUnique: async () => ({ percent: 10 }) },
+    // T55: commission by actually-paid plan; no subscription = basic.
+    subscription: { findMany: async () => [] },
     booking: bookingClient,
     payment: txClient.payment,
     refund: {

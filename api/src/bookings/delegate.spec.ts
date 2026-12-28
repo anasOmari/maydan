@@ -60,6 +60,10 @@ describe('Tourism Delegate Flow & 15% Commission Split (T34)', () => {
     };
 
     const prismaMock = {
+      // CI fix: later tasks wrapped writes in $transaction with advisory
+      // locks; run the callback against this same mock.
+      $transaction: async (fn: any) => fn(prismaMock),
+      $queryRaw: async () => [],
       booking: {
         findUnique: async ({ where }: any) =>
           where.id === bookingId ? state.booking : null,
@@ -67,17 +71,44 @@ describe('Tourism Delegate Flow & 15% Commission Split (T34)', () => {
           Object.assign(state.booking, data);
           return state.booking;
         },
+        // T63: atomic delegate-accept claim via conditional updateMany.
+        updateMany: async ({ where, data }: any) => {
+          if (
+            where.id !== bookingId ||
+            (where.status !== undefined && state.booking.status !== where.status)
+          ) {
+            return { count: 0 };
+          }
+          Object.assign(state.booking, data);
+          return { count: 1 };
+        },
       },
       user: {
         findUnique: async ({ where }: any) =>
           where.id === delegateId
-            ? { id: delegateId, isActive: true, delegateProfile: { isActive: true } }
+            ? {
+                id: delegateId,
+                isActive: true,
+                deletedAt: null,
+                delegateProfile: { isActive: true },
+              }
             : null,
       },
       payment: {
         update: async ({ data }: any) => {
           state.booking.payments[0].status = data.status;
           return state.booking.payments[0];
+        },
+        // T62: escrow release claims each held payment conditionally.
+        updateMany: async ({ where, data }: any) => {
+          const row = state.booking.payments.find(
+            (p: any) => p.id === where.id,
+          );
+          if (!row || (where.status && row.status !== where.status)) {
+            return { count: 0 };
+          }
+          Object.assign(row, data);
+          return { count: 1 };
         },
       },
       payout: {

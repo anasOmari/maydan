@@ -40,6 +40,10 @@ describe('Admin User Ban & Reinstate (T38)', () => {
     const auditLogs: any[] = [];
 
     const prismaMock = {
+      // CI fix: later tasks wrapped writes in $transaction with advisory
+      // locks; run the callback against this same mock.
+      $transaction: async (fn: any) => fn(prismaMock),
+      $queryRaw: async () => [],
       userRole: {
         findFirst: async ({ where }: any) =>
           where.userId === adminId ? { userId: adminId, role: { code: 'admin' } } : null,
@@ -84,6 +88,14 @@ describe('Admin User Ban & Reinstate (T38)', () => {
           listings.find((l) => l.id === where.id) ?? null,
       },
       otpCode: {
+        // T51: OTP request cap counts rows in the window.
+        count: async ({ where }: any) =>
+          otps.filter(
+            (o) =>
+              o.phone === where.phone &&
+              o.purpose === where.purpose &&
+              (!o.createdAt || o.createdAt > where.createdAt.gt),
+          ).length,
         create: async ({ data }: any) => {
           const row = { id: `otp-${otps.length + 1}`, attempts: 0, consumedAt: null, ...data };
           otps.push(row);

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   INestApplication,
 } from '@nestjs/common';
@@ -84,9 +85,21 @@ describe('Paid Booking Disputes & Admin Resolution (T37)', () => {
     const auditLogs: Array<Record<string, unknown>> = [];
 
     const prismaMock = {
+      // CI fix: later tasks wrapped writes in $transaction with advisory
+      // locks; run the callback against this same mock.
+      $transaction: async (fn: any) => fn(prismaMock),
+      $queryRaw: async () => [],
       userRole: {
         findFirst: async ({ where }: any) =>
           where.userId === adminId ? { userId: adminId, role: { code: 'admin' } } : null,
+      },
+      // T62: completion re-reads the actor inside the transaction.
+      user: {
+        findUnique: async ({ where }: any) => ({
+          id: where.id,
+          isActive: true,
+          deletedAt: null,
+        }),
       },
       booking: {
         findUnique: async ({ where }: any) => bookings[where.id] ?? null,
@@ -95,6 +108,15 @@ describe('Paid Booking Disputes & Admin Resolution (T37)', () => {
         update: async ({ where, data }: any) => {
           Object.assign(bookings[where.id], data);
           return bookings[where.id];
+        },
+        // T62: atomic status claim via conditional updateMany.
+        updateMany: async ({ where, data }: any) => {
+          const row = bookings[where.id];
+          if (!row || (where.status !== undefined && row.status !== where.status)) {
+            return { count: 0 };
+          }
+          Object.assign(row, data);
+          return { count: 1 };
         },
       },
       payment: {
@@ -107,6 +129,20 @@ describe('Paid Booking Disputes & Admin Resolution (T37)', () => {
             }
           }
           return null;
+        },
+        // T62: escrow release claims each held payment conditionally.
+        updateMany: async ({ where, data }: any) => {
+          for (const b of Object.values(bookings)) {
+            const found = b.payments.find((p: any) => p.id === where.id);
+            if (found) {
+              if (where.status && found.status !== where.status) {
+                return { count: 0 };
+              }
+              Object.assign(found, data);
+              return { count: 1 };
+            }
+          }
+          return { count: 0 };
         },
       },
       refund: {
@@ -171,9 +207,10 @@ describe('Paid Booking Disputes & Admin Resolution (T37)', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     // Completing a booking with an open dispute is frozen/rejected
+    // (T62: disputed completion is Arabic 409 Conflict, not 400).
     await expect(
       bookingsService.complete(customerId, 'b-farm-1'),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(ConflictException);
 
     // Admin resolves Booking 1 -> refund_customer (Refund 180, Payout 0)
     const r1 = await adminService.resolveDispute(adminId, 'b-farm-1', 'refund_customer');

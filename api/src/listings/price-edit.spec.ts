@@ -43,6 +43,10 @@ describe('Price edit after approval reuses T39 suspicious-price policy (T40)', (
     const auditLogs: any[] = [];
 
     const prismaMock = {
+      // CI fix: later tasks wrapped writes in $transaction with advisory
+      // locks; run the callback against this same mock.
+      $transaction: async (fn: any) => fn(prismaMock),
+      $queryRaw: async () => [],
       userRole: {
         findFirst: async ({ where }: any) =>
           where.userId === adminId
@@ -56,6 +60,21 @@ describe('Price edit after approval reuses T39 suspicious-price policy (T40)', (
         }),
       },
       listing: {
+        // T44: browse returns total via count with the same where.
+        count: async ({ where }: any) =>
+          listings.filter((l) => {
+            if (where?.section && l.section !== where.section) return false;
+            if (where?.categoryId && l.categoryId !== where.categoryId)
+              return false;
+            if (typeof where?.status === 'string' && l.status !== where.status)
+              return false;
+            if (
+              where?.seller?.isActive !== undefined &&
+              (l.sellerId !== bannedId) !== where.seller.isActive
+            )
+              return false;
+            return true;
+          }).length,
         findMany: async ({ where, orderBy }: any) => {
           let rows = listings.filter((l) => {
             if (where?.id?.not && l.id === where.id.not) return false;
@@ -70,7 +89,10 @@ describe('Price edit after approval reuses T39 suspicious-price policy (T40)', (
               return false;
             return true;
           });
-          if (orderBy?.price === 'asc') {
+          const priceOrder = Array.isArray(orderBy)
+            ? orderBy.find((o: any) => o?.price)
+            : orderBy;
+          if (priceOrder?.price === 'asc') {
             rows = [...rows].sort((a, b) => a.price - b.price);
           }
           return rows;
@@ -125,7 +147,7 @@ describe('Price edit after approval reuses T39 suspicious-price policy (T40)', (
     expect(normal.priceCheck.flagged).toBe(false);
     expect(normal.priceCheck.median).toBe(120);
     expect(normal.priceCheck.threshold).toBe(48);
-    expect(await listingsService.browse({ section: 'farm' })).toHaveLength(4);
+    expect((await listingsService.browse({ section: 'farm' })).total).toBe(4);
 
     // Increase 90 -> 100: stays active.
     const increased = await listingsService.updatePrice(sellerId, 'l-1', {
@@ -143,8 +165,8 @@ describe('Price edit after approval reuses T39 suspicious-price policy (T40)', (
     expect(held.priceCheck.newPrice).toBe(30);
     expect(held.reviewMessage).toContain('مراجعة الأدمن');
     const browseHeld = await listingsService.browse({ section: 'farm' });
-    expect(browseHeld).toHaveLength(3);
-    expect(browseHeld[0].price).toBe(110);
+    expect(browseHeld.total).toBe(3);
+    expect(browseHeld.items[0].price).toBe(110);
 
     // Admin queue shows old/new/median/ratio.
     const queue = await adminService.suspiciousPriceListings(adminId);
@@ -164,8 +186,8 @@ describe('Price edit after approval reuses T39 suspicious-price policy (T40)', (
     expect(approved.oldPrice).toBe(100);
     expect(approved.newPrice).toBe(30);
     const browseApproved = await listingsService.browse({ section: 'farm' });
-    expect(browseApproved).toHaveLength(4);
-    expect(browseApproved[0].price).toBe(30);
+    expect(browseApproved.total).toBe(4);
+    expect(browseApproved.items[0].price).toBe(30);
     expect(auditLogs.filter((l) => l.entityId === 'l-1')).toHaveLength(1);
     expect(auditLogs[0].details.oldPrice).toBe(100);
     expect(auditLogs[0].details.newPrice).toBe(30);
@@ -192,7 +214,7 @@ describe('Price edit after approval reuses T39 suspicious-price policy (T40)', (
     );
     expect(rejected.status).toBe('rejected');
     const browseFinal = await listingsService.browse({ section: 'farm' });
-    expect(browseFinal.map((l: any) => l.price)).toEqual([30, 120, 130]);
+    expect(browseFinal.items.map((l: any) => l.price)).toEqual([30, 120, 130]);
   });
 
   it('rejects unauthenticated price edit with 401', async () => {

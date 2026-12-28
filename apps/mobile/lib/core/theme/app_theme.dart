@@ -47,7 +47,9 @@ abstract final class AppTheme {
         style: FilledButton.styleFrom(
           backgroundColor: AppColors.orange,
           foregroundColor: Colors.white,
-          minimumSize: const Size.fromHeight(52),
+          // Size.fromHeight(52) means width=Infinity, which crashes
+          // layout when a button sits in a Row (unbounded width).
+          minimumSize: const Size(64, 52),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
