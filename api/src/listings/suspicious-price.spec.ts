@@ -48,7 +48,13 @@ describe('Suspiciously Cheap Listing Hold & Admin Review (T39)', () => {
         }),
       },
       listing: {
-        findMany: async ({ where, orderBy }: any) => {
+        count: async ({ where }: any) =>
+          listings.filter((l) => {
+            if (where?.section && l.section !== where.section) return false;
+            if (where?.status && l.status !== where.status) return false;
+            return true;
+          }).length,
+        findMany: async ({ where, orderBy, skip = 0, take }: any) => {
           let rows = listings.filter((l) => {
             if (where?.section && l.section !== where.section) return false;
             if (where?.categoryId && l.categoryId !== where.categoryId) return false;
@@ -56,10 +62,13 @@ describe('Suspiciously Cheap Listing Hold & Admin Review (T39)', () => {
             if (where?.riskScore?.gte !== undefined && l.riskScore < where.riskScore.gte) return false;
             return true;
           });
-          if (orderBy?.price === 'asc') {
+          const priceOrder = Array.isArray(orderBy)
+            ? orderBy.find((o: any) => o?.price)
+            : orderBy;
+          if (priceOrder?.price === 'asc') {
             rows = [...rows].sort((a, b) => a.price - b.price);
           }
-          return rows;
+          return rows.slice(skip, take === undefined ? undefined : skip + take);
         },
         findUnique: async ({ where }: any) =>
           listings.find((l) => l.id === where.id) ?? null,
@@ -109,7 +118,7 @@ describe('Suspiciously Cheap Listing Hold & Admin Review (T39)', () => {
     expect(held30.priceCheck.flagged).toBe(true);
     expect(held30.priceCheck.median).toBe(110);
     expect(held30.priceCheck.threshold).toBe(44);
-    const browseAfter30 = await listingsService.browse({ section: 'farm' });
+    const browseAfter30 = (await listingsService.browse({ section: 'farm' })).items;
     expect(browseAfter30).toHaveLength(3);
     expect(browseAfter30[0].price).toBe(100); // 30 does NOT top comparison
 
@@ -124,7 +133,7 @@ describe('Suspiciously Cheap Listing Hold & Admin Review (T39)', () => {
     });
     expect(normal90.status).toBe('active');
     expect(normal90.priceCheck.flagged).toBe(false);
-    expect(await listingsService.browse({ section: 'farm' })).toHaveLength(4);
+    expect((await listingsService.browse({ section: 'farm' })).items).toHaveLength(4);
 
     // 3) Admin approves held 30 -> browse becomes 5, and 30 legitimately tops comparison
     const approved30 = await adminService.resolveSuspiciousPriceListing(
@@ -134,7 +143,7 @@ describe('Suspiciously Cheap Listing Hold & Admin Review (T39)', () => {
     );
     expect(approved30.status).toBe('active');
     expect(approved30.price).toBe(30);
-    const browseAfterApprove = await listingsService.browse({ section: 'farm' });
+    const browseAfterApprove = (await listingsService.browse({ section: 'farm' })).items;
     expect(browseAfterApprove).toHaveLength(5);
     expect(browseAfterApprove[0].price).toBe(30);
 
@@ -160,7 +169,7 @@ describe('Suspiciously Cheap Listing Hold & Admin Review (T39)', () => {
       'reject',
     );
     expect(rejected20.status).toBe('rejected');
-    expect(await listingsService.browse({ section: 'farm' })).toHaveLength(5);
+    expect((await listingsService.browse({ section: 'farm' })).items).toHaveLength(5);
 
     // Repeat decision on rejected listing -> rejected, exactly 1 audit log
     await expect(

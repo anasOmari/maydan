@@ -24,6 +24,10 @@ import {
   STOLEN_PHOTO_REVIEW_MESSAGE_AR,
 } from './stolen-photo.policy.js';
 import { evaluateListingPrice } from './suspicious-price.policy.js';
+import {
+  browsePageMeta,
+  parseBrowsePagination,
+} from './browse-pagination.policy.js';
 
 const SECTIONS = ['tourism', 'farm', 'market'];
 const PRICE_UNITS: Record<string, string> = {
@@ -510,17 +514,42 @@ export class ListingsService {
   }
 
   async browse(query: any) {
+    const pagination = parseBrowsePagination(query);
     const where: any = {
       status: ListingStatus.active,
       seller: { isActive: true },
     };
-    if (query.section) where.section = query.section;
-    if (query.governorateId) where.governorateId = query.governorateId;
-    return this.prisma.listing.findMany({
-      where,
-      orderBy: { price: 'asc' },
-      take: 50,
-      include: { governorate: true, images: { orderBy: { sort: 'asc' } } },
-    });
+    if (query?.section !== undefined) {
+      if (!SECTIONS.includes(query.section)) {
+        throw new BadRequestException('القسم غير متاح بعد');
+      }
+      where.section = query.section;
+    }
+    if (query?.governorateId !== undefined) {
+      if (
+        typeof query.governorateId !== 'string' ||
+        query.governorateId.trim().length === 0
+      ) {
+        throw new BadRequestException('المحافظة غير صالحة');
+      }
+      where.governorateId = query.governorateId;
+    }
+    const [total, items] = await Promise.all([
+      this.prisma.listing.count({ where }),
+      this.prisma.listing.findMany({
+        where,
+        // Cheapest first (comparison hub); createdAt+id tie-breaks make the
+        // order deterministic so pages never repeat or skip equal prices.
+        orderBy: [
+          { price: 'asc' },
+          { createdAt: 'asc' },
+          { id: 'asc' },
+        ],
+        skip: pagination.skip,
+        take: pagination.limit,
+        include: { governorate: true, images: { orderBy: { sort: 'asc' } } },
+      }),
+    ]);
+    return { items, ...browsePageMeta(pagination, total) };
   }
 }

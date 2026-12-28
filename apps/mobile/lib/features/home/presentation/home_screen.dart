@@ -70,7 +70,7 @@ class HomeScreen extends ConsumerWidget {
       context,
       MaterialPageRoute(builder: (_) => screen),
     );
-    if (refreshListings) ref.invalidate(listingsProvider);
+    if (refreshListings) ref.read(listingsProvider.notifier).refresh();
   }
 
   @override
@@ -154,21 +154,50 @@ class HomeScreen extends ConsumerWidget {
                     const SizedBox(height: AppSpacing.md),
                     FilledButton(
                       onPressed: () =>
-                          ref.invalidate(listingsProvider),
+                          ref.read(listingsProvider.notifier).refresh(),
                       child: const Text('حاول مرة ثانية'),
                     ),
                   ],
                 ),
               ),
-              data: (items) {
-                if (items.isEmpty) {
+              data: (browse) {
+                final items = browse.items;
+                if (items.isEmpty && !browse.hasMore) {
                   return Center(
                       child:
                           Text('لا توجد إعلانات بعد في قسم ${meta.label}'));
                 }
                 return ListView.builder(
-                  itemCount: items.length,
+                  itemCount: items.length + 1,
                   itemBuilder: (context, i) {
+                    if (i == items.length) {
+                      return Padding(
+                        padding: const EdgeInsets.all(AppSpacing.md),
+                        child: Column(
+                          children: [
+                            Text(
+                                'عرض ${items.length} من ${browse.total} إعلان'),
+                            if (browse.loadMoreError != null) ...[
+                              const SizedBox(height: AppSpacing.sm),
+                              Text(browse.loadMoreError!),
+                            ],
+                            if (browse.hasMore) ...[
+                              const SizedBox(height: AppSpacing.sm),
+                              FilledButton(
+                                onPressed: browse.loadingMore
+                                    ? null
+                                    : () => ref
+                                        .read(listingsProvider.notifier)
+                                        .loadMore(),
+                                child: Text(browse.loadingMore
+                                    ? 'جاري التحميل…'
+                                    : 'حمّل المزيد'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    }
                     final it = items[i] as Map;
                     final imageUrl =
                         primaryListingImageUrl(it, Api.baseUrl);

@@ -60,7 +60,7 @@ describe('Admin User Ban & Reinstate (T38)', () => {
           Object.values(users).find((u) => u.phone === where.phone) ?? null,
       },
       listing: {
-        findMany: async ({ where }: any) =>
+        count: async ({ where }: any) =>
           listings.filter((l) => {
             if (where.status && l.status !== where.status) return false;
             if (where.seller?.isActive !== undefined) {
@@ -68,7 +68,18 @@ describe('Admin User Ban & Reinstate (T38)', () => {
               if (!owner || owner.isActive !== where.seller.isActive) return false;
             }
             return true;
-          }),
+          }).length,
+        findMany: async ({ where, skip = 0, take }: any) =>
+          listings
+            .filter((l) => {
+              if (where.status && l.status !== where.status) return false;
+              if (where.seller?.isActive !== undefined) {
+                const owner = users[l.sellerId];
+                if (!owner || owner.isActive !== where.seller.isActive) return false;
+              }
+              return true;
+            })
+            .slice(skip, take === undefined ? undefined : skip + take),
         findUnique: async ({ where }: any) =>
           listings.find((l) => l.id === where.id) ?? null,
       },
@@ -117,7 +128,7 @@ describe('Admin User Ban & Reinstate (T38)', () => {
     );
 
     // Before ban: 2 active listings visible (l-3 is shadow_hold so already hidden)
-    expect(await listingsService.browse({})).toHaveLength(2);
+    expect((await listingsService.browse({})).items).toHaveLength(2);
 
     // 403 for non-admin ban / reinstate
     await expect(
@@ -138,7 +149,7 @@ describe('Admin User Ban & Reinstate (T38)', () => {
     expect(banned.isActive).toBe(false);
 
     // Browse count drops to 0, while both active listings stay in DB with original status 'active'
-    expect(await listingsService.browse({})).toHaveLength(0);
+    expect((await listingsService.browse({})).items).toHaveLength(0);
     expect(listings.find((l) => l.id === 'l-1')?.status).toBe('active');
     expect(listings.find((l) => l.id === 'l-2')?.status).toBe('active');
 
@@ -179,7 +190,7 @@ describe('Admin User Ban & Reinstate (T38)', () => {
     expect(reinstated.isActive).toBe(true);
 
     // Browse count returns to 2; moderation-suspended listing (l-3) stays hidden
-    const visibleAfter = await listingsService.browse({});
+    const visibleAfter = (await listingsService.browse({})).items;
     expect(visibleAfter).toHaveLength(2);
     expect(visibleAfter.map((l: any) => l.id)).toEqual(['l-1', 'l-2']);
 

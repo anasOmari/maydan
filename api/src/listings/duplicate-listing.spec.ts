@@ -66,11 +66,16 @@ describe('Duplicate listing hold (T41)', () => {
         create: async ({ data }: any) => ({ id: 'cat-farm', ...data }),
       },
       listing: {
-        findMany: async ({ where, orderBy }: any) => {
+        count: async ({ where }: any) =>
+          listings.filter((l) => matches(l, where)).length,
+        findMany: async ({ where, orderBy, skip = 0, take }: any) => {
           let rows = listings.filter((l) => matches(l, where));
-          if (orderBy?.price === 'asc')
+          const priceOrder = Array.isArray(orderBy)
+            ? orderBy.find((o: any) => o?.price)
+            : orderBy;
+          if (priceOrder?.price === 'asc')
             rows = [...rows].sort((a, b) => a.price - b.price);
-          return rows;
+          return rows.slice(skip, take === undefined ? undefined : skip + take);
         },
         findUnique: async ({ where }: any) =>
           listings.find((l) => l.id === where.id) ?? null,
@@ -115,7 +120,7 @@ describe('Duplicate listing hold (T41)', () => {
       body('مزرعة النخيل في الغور', 'مزرعة واسعة مع مسبح خاص وجلسات خارجية ومطبخ مجهز بالكامل للعائلات'),
     );
     expect(original.status).toBe('active');
-    expect(await listingsService.browse({ section: 'farm' })).toHaveLength(1);
+    expect((await listingsService.browse({ section: 'farm' })).items).toHaveLength(1);
 
     // Same title republished: held, browse stays 1, original visible.
     const dup = await listingsService.create(
@@ -127,7 +132,7 @@ describe('Duplicate listing hold (T41)', () => {
     expect(dup.duplicateCheck.reason).toBe('same_title');
     expect(dup.duplicateCheck.matchedListingId).toBe(original.id);
     expect(dup.reviewMessage).toContain('مراجعة الأدمن');
-    const browse1 = await listingsService.browse({ section: 'farm' });
+    const browse1 = (await listingsService.browse({ section: 'farm' })).items;
     expect(browse1).toHaveLength(1);
     expect(browse1[0].id).toBe(original.id);
 
@@ -138,7 +143,7 @@ describe('Duplicate listing hold (T41)', () => {
     );
     expect(dup2.status).toBe('pending_review');
     expect(dup2.duplicateCheck.reason).toBe('same_title');
-    expect(await listingsService.browse({ section: 'farm' })).toHaveLength(1);
+    expect((await listingsService.browse({ section: 'farm' })).items).toHaveLength(1);
 
     // Genuinely different title + description: passes, count 2.
     const genuine = await listingsService.create(
@@ -147,7 +152,7 @@ describe('Duplicate listing hold (T41)', () => {
     );
     expect(genuine.status).toBe('active');
     expect(genuine.duplicateCheck.flagged).toBe(false);
-    expect(await listingsService.browse({ section: 'farm' })).toHaveLength(2);
+    expect((await listingsService.browse({ section: 'farm' })).items).toHaveLength(2);
 
     // Same title from another seller: passes.
     const otherSeller = await listingsService.create(
@@ -179,7 +184,7 @@ describe('Duplicate listing hold (T41)', () => {
     );
     expect(approved.status).toBe('active');
     expect(
-      (await listingsService.browse({ section: 'farm' })).some(
+      ((await listingsService.browse({ section: 'farm' })).items).some(
         (l: any) => l.id === dup.id,
       ),
     ).toBe(true);
@@ -197,7 +202,7 @@ describe('Duplicate listing hold (T41)', () => {
     );
     expect(rejected.status).toBe('rejected');
     expect(
-      (await listingsService.browse({ section: 'farm' })).some(
+      ((await listingsService.browse({ section: 'farm' })).items).some(
         (l: any) => l.id === dup2.id,
       ),
     ).toBe(false);

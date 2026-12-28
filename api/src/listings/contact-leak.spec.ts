@@ -111,11 +111,16 @@ describe('Contact-leak listing hold (T42)', () => {
         create: async ({ data }: any) => ({ id: 'cat-farm', ...data }),
       },
       listing: {
-        findMany: async ({ where, orderBy }: any) => {
+        count: async ({ where }: any) =>
+          listings.filter((l) => matches(l, where)).length,
+        findMany: async ({ where, orderBy, skip = 0, take }: any) => {
           let rows = listings.filter((l) => matches(l, where));
-          if (orderBy?.price === 'asc')
+          const priceOrder = Array.isArray(orderBy)
+            ? orderBy.find((o: any) => o?.price)
+            : orderBy;
+          if (priceOrder?.price === 'asc')
             rows = [...rows].sort((a, b) => a.price - b.price);
-          return rows;
+          return rows.slice(skip, take === undefined ? undefined : skip + take);
         },
         findUnique: async ({ where }: any) =>
           listings.find((l) => l.id === where.id) ?? null,
@@ -169,7 +174,7 @@ describe('Contact-leak listing hold (T42)', () => {
     );
     expect(clean.status).toBe('active');
     expect(clean.contactCheck.flagged).toBe(false);
-    expect(await listingsService.browse({ section: 'farm' })).toHaveLength(1);
+    expect((await listingsService.browse({ section: 'farm' })).items).toHaveLength(1);
 
     // Phone in description (Arabic-Indic digits): held, hidden.
     const leak = await listingsService.create(
@@ -185,7 +190,7 @@ describe('Contact-leak listing hold (T42)', () => {
     expect(leak.contactCheck.field).toBe('description');
     expect(leak.riskScore).toBe(75);
     expect(leak.reviewMessage).toContain('بيانات تواصل خارج المنصة');
-    expect(await listingsService.browse({ section: 'farm' })).toHaveLength(1);
+    expect((await listingsService.browse({ section: 'farm' })).items).toHaveLength(1);
 
     // Email in title: held.
     const emailLeak = await listingsService.create(
@@ -227,7 +232,7 @@ describe('Contact-leak listing hold (T42)', () => {
     );
     expect(approved.status).toBe('active');
     expect(
-      (await listingsService.browse({ section: 'farm' })).some(
+      ((await listingsService.browse({ section: 'farm' })).items).some(
         (l: any) => l.id === leak.id,
       ),
     ).toBe(true);
@@ -253,7 +258,7 @@ describe('Contact-leak listing hold (T42)', () => {
     );
     expect(rejected.status).toBe('rejected');
     expect(
-      (await listingsService.browse({ section: 'farm' })).some(
+      ((await listingsService.browse({ section: 'farm' })).items).some(
         (l: any) => l.id === emailLeak.id,
       ),
     ).toBe(false);
@@ -280,7 +285,7 @@ describe('Contact-leak listing hold (T42)', () => {
     expect(edited.contactCheck.flagged).toBe(true);
     expect(edited.reviewMessage).toContain('بيانات تواصل خارج المنصة');
     expect(
-      (await listingsService.browse({ section: 'farm' })).some(
+      ((await listingsService.browse({ section: 'farm' })).items).some(
         (l: any) => l.id === 'legacy-1',
       ),
     ).toBe(false);

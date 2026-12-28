@@ -12,4 +12,6 @@ check "auth/me without token rejected" 401 /auth/me
 check "farm listings public, cheapest first" 200 "/listings?section=farm"
 check "tourism listings public" 200 "/listings?section=tourism"
 check "market listings public" 200 "/listings?section=market"
+check "farm listings paginated" 200 "/listings?section=farm&page=1&limit=20"
+check "invalid pagination rejected" 400 "/listings?section=farm&limit=51"
 [ "${fail}" = 0 ] && echo "OK: smoke passed (${base})" || { echo "FAIL: smoke"; exit 1; }

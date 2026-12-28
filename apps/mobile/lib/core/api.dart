@@ -89,14 +89,20 @@ class Api {
     await _storage.clear();
   }
 
-  static Future<List<dynamic>> listings(String section) async {
-    final res =
-        await http.get(Uri.parse('$baseUrl/listings?section=$section'));
-    if (res.statusCode != 200) {
-      throw Exception('API error ${res.statusCode}');
-    }
-    final data = jsonDecode(res.body);
-    return data is List ? data : (data['items'] ?? []);
+  /// One page of browse results: {items, page, limit, total,
+  /// totalPages, hasMore}, cheapest first (server order).
+  static Future<Map<String, dynamic>> listingsPage(
+    String section, {
+    required int page,
+    required int limit,
+  }) async {
+    final uri = Uri.parse('$baseUrl/listings').replace(queryParameters: {
+      'section': section,
+      'page': '$page',
+      'limit': '$limit',
+    });
+    final res = await http.get(uri);
+    return _decode(res, 'Listings');
   }
 
   static Future<Map<String, dynamic>> listing(String id) async {

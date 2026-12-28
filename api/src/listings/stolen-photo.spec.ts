@@ -122,11 +122,16 @@ describe('Stolen-photo listing hold (T43)', () => {
         create: async ({ data }: any) => ({ id: 'cat-farm', ...data }),
       },
       listing: {
-        findMany: async ({ where, orderBy }: any) => {
+        count: async ({ where }: any) =>
+          listings.filter((l) => matchesListing(l, where)).length,
+        findMany: async ({ where, orderBy, skip = 0, take }: any) => {
           let rows = listings.filter((l) => matchesListing(l, where));
-          if (orderBy?.price === 'asc')
+          const priceOrder = Array.isArray(orderBy)
+            ? orderBy.find((o: any) => o?.price)
+            : orderBy;
+          if (priceOrder?.price === 'asc')
             rows = [...rows].sort((a, b) => a.price - b.price);
-          return rows;
+          return rows.slice(skip, take === undefined ? undefined : skip + take);
         },
         findUnique: async ({ where }: any) =>
           listings.find((l) => l.id === where.id) ?? null,
@@ -252,7 +257,7 @@ describe('Stolen-photo listing hold (T43)', () => {
       ]),
     });
     const browseIds = async () =>
-      (await listingsService.browse({ section: 'farm' })).map(
+      ((await listingsService.browse({ section: 'farm' })).items).map(
         (l: any) => l.id,
       );
 

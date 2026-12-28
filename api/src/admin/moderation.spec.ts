@@ -70,8 +70,13 @@ describe('Admin Report Moderation & 3-Report Auto-Suspend (T36)', () => {
           state.listing.status = data.status;
           return state.listing;
         },
-        findMany: async ({ where }: any) =>
-          state.listing.status === where.status ? [state.listing] : [],
+        count: async ({ where }: any) =>
+          state.listing.status === where.status ? 1 : 0,
+        findMany: async ({ where, skip = 0, take }: any) =>
+          (state.listing.status === where.status ? [state.listing] : []).slice(
+            skip,
+            take === undefined ? undefined : skip + take,
+          ),
       },
       adminAuditLog: {
         create: async ({ data }: any) => {
@@ -100,19 +105,19 @@ describe('Admin Report Moderation & 3-Report Auto-Suspend (T36)', () => {
     expect(dismissed.status).toBe('dismissed');
     expect(dismissed.confirmedReportsCount).toBe(0);
     expect(dismissed.autoSuspended).toBe(false);
-    expect(await listingsService.browse({})).toHaveLength(1);
+    expect((await listingsService.browse({})).items).toHaveLength(1);
 
     // Confirm #1 -> still visible
     const c1 = await adminService.resolveReport(adminId, 'r-1', 'confirm');
     expect(c1.confirmedReportsCount).toBe(1);
     expect(c1.autoSuspended).toBe(false);
-    expect(await listingsService.browse({})).toHaveLength(1);
+    expect((await listingsService.browse({})).items).toHaveLength(1);
 
     // Confirm #2 -> still visible
     const c2 = await adminService.resolveReport(adminId, 'r-2', 'confirm');
     expect(c2.confirmedReportsCount).toBe(2);
     expect(c2.autoSuspended).toBe(false);
-    expect(await listingsService.browse({})).toHaveLength(1);
+    expect((await listingsService.browse({})).items).toHaveLength(1);
 
     // Repeat confirm on already-resolved report -> rejected, no double count, no extra audit entry
     const auditBeforeRepeat = state.auditLogs.length;
@@ -126,7 +131,7 @@ describe('Admin Report Moderation & 3-Report Auto-Suspend (T36)', () => {
     expect(c3.confirmedReportsCount).toBe(3);
     expect(c3.autoSuspended).toBe(true);
     expect(c3.listingStatus).toBe('shadow_hold');
-    expect(await listingsService.browse({})).toHaveLength(0);
+    expect((await listingsService.browse({})).items).toHaveLength(0);
     expect(state.listing.id).toBe(listingId); // still exists, not deleted
 
     // Audit log has at least the 3 confirm actions (plus dismiss + auto_suspended)
