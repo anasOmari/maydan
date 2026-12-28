@@ -11,7 +11,7 @@ export const RATE_LIMIT_DEFAULT_PER_MIN = 600;
 export const RATE_LIMIT_MAX_KEYS = 10_000;
 export const RATE_LIMIT_MESSAGE_AR = 'طلبات كثيرة بسرعة، جرّب بعد شوي.';
 export function isRateLimitExempt(path: string) {
-  return path === '/health' || path === '/';
+  return path === '/health' || path === '/ready' || path === '/';
 }
 export class FixedWindowRateLimiter {
   private windows = new Map<string, { start: number; count: number }>();

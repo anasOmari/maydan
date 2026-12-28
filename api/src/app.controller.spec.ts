@@ -8,6 +8,7 @@ import { StorageService } from './storage/storage.service.js';
 describe('AppController', () => {
   let appController: AppController;
   const prismaMock = { isHealthy: async () => true };
+  let dbUp = true;
   const storageMock = {
     healthStatus: () => ({ provider: 'supabase' as const, status: 'degraded' as const }),
   };
@@ -20,7 +21,7 @@ describe('AppController', () => {
       controllers: [AppController],
       providers: [
         AppService,
-        { provide: PrismaService, useValue: prismaMock },
+        { provide: PrismaService, useValue: { isHealthy: async () => dbUp } },
         { provide: StorageService, useValue: storageMock },
         { provide: FcmService, useValue: fcmMock },
       ],
@@ -48,6 +49,18 @@ describe('AppController', () => {
         provider: 'fcm',
         status: 'degraded',
       });
+    });
+
+    it('ready is 200-ready with DB up, throws 503 body with DB down (T67)', async () => {
+      dbUp = true;
+      const ok = await appController.ready();
+      expect(ok.status).toBe('ready');
+      expect(ok.database).toBe('up');
+      dbUp = false;
+      await expect(appController.ready()).rejects.toMatchObject({
+        response: { status: 'not_ready', database: 'down' },
+      });
+      dbUp = true;
     });
   });
 });

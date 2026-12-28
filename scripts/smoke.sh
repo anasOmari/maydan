@@ -54,5 +54,10 @@ if [ "${code}" = 401 ]; then echo "OK: push token without token rejected -> ${co
 code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/bookings/00000000-0000-0000-0000-000000000000/delegate/accept")"
 if [ "${code}" = 401 ]; then echo "OK: delegate accept without token rejected -> ${code}"; else echo "FAIL: delegate accept without token -> ${code} (expected 401)"; fail=1; fi
 check "health endpoint" 200 /health
+# T66-T68: readiness gate, request-id header, unified error contract.
+check "ready endpoint" 200 /ready
+if curl -s -D - -o /dev/null "${base}/health" | grep -qi '^x-request-id:'; then echo "OK: x-request-id header present"; else echo "FAIL: x-request-id header missing"; fail=1; fi
+err_body="$(curl -s "${base}/no-such-route-t68")"
+case "${err_body}" in *'"statusCode":404'*'"requestId"'*) echo "OK: error contract 404 with requestId";; *) echo "FAIL: error contract body: ${err_body}"; fail=1;; esac
 if curl -s -D - -o /dev/null "${base}/listings?section=farm" | grep -qi '^x-ratelimit-remaining:'; then echo "OK: rate-limit header present"; else echo "FAIL: rate-limit header missing"; fail=1; fi
 [ "${fail}" = 0 ] && echo "OK: smoke passed (${base})" || { echo "FAIL: smoke"; exit 1; }

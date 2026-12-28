@@ -1,5 +1,7 @@
-import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { ErrorContractFilter } from './core/error-contract.filter.js';
+import { RequestLogMiddleware } from './core/request-log.middleware.js';
 import { RateLimitGuard } from './core/rate-limit.guard.js';
 import { AdminModule } from './admin/admin.module.js';
 import { AppController } from './app.controller.js';
@@ -34,6 +36,16 @@ import { UsersModule } from './users/users.module.js';
     KycModule,
   ],
   controllers: [AppController],
-  providers: [AppService, { provide: APP_GUARD, useClass: RateLimitGuard }],
+  providers: [
+    AppService,
+    { provide: APP_GUARD, useClass: RateLimitGuard },
+    // T68: one error contract for every thrown error.
+    { provide: APP_FILTER, useClass: ErrorContractFilter },
+  ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  // T66: request-id + JSON log line before guards run.
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(RequestLogMiddleware).forRoutes('*');
+  }
+}

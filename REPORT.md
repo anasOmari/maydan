@@ -1,28 +1,24 @@
-DONE taskId=T65
-Batch T63+T64+T65 in ONE push (batching to cut permission cards). T63: delegate accept guard. T64/T65 chosen as launch-readiness gaps after repo audit (no env validation, no shutdown hooks, no global rate limit in api/src — only in skill docs): T64 env fail-fast + graceful shutdown, T65 global rate limiting. Executed by Muse here; Codex via stdin/stdout for code review (it cannot edit files on this VM — disclosed); its 5 findings were fixed (active-quota eviction, delegate ban race via user row lock, trust-proxy spoofing gated behind TRUST_PROXY=1, /uploads static bypass via shared limiter, malformed UUID Arabic 404). No Flutter change needed (backend-only batch; Riverpod/Feature-First/presentation purity untouched, no setState in batch). No live deployment or real payment claimed; launch waits Anas's 4 account steps (Supabase, Firebase, Railway, Cloudflare/sooqflare.com) + SMS/payment. At deploy: set TRUST_PROXY=1 only if exactly one trusted proxy fronts the API.
+DONE taskId=T68
+Batch T66+T67+T68 in ONE push (batching to cut permission cards). T67/T68 chosen as launch-readiness gaps after repo audit (no /ready, /health DB check had no timeout, no ExceptionFilter/unified error contract in api/src — only in skill docs): T67 deep readiness, T68 unified API error contract. Executed by Muse here; Codex via stdin/stdout for code review (it cannot edit files on this VM — disclosed); its 5 findings were fixed (5xx Arabic-message/whitelist leak, token-in-path log redaction + exception-name whitelist, double log/id on /uploads fallthrough, single-flight DB check so hung probes cannot pile up queries, Express-level error handler for static/body-parser errors). No Flutter change needed (backend-only batch; Riverpod/Feature-First/presentation purity untouched, no setState in batch). No live deployment or real payment claimed; launch waits Anas's 4 account steps (Supabase, Firebase, Railway, Cloudflare/sooqflare.com) + SMS/payment.
 
-## T63 — حماية قبول مهمة المندوب من السباق والمحظور
-- Gap: acceptDelegateTask was read-check-update without lock, banned delegate could accept, English errors.
-- `api/src/bookings/delegate-accept.policy.ts` (new, single source): acceptable confirmed -> in_progress, Arabic messages.
-- `bookings.service.ts`: ONE transaction, booking row locked FOR UPDATE (same lock as complete/dispute) + delegate user row locked (ban/delete serializes), active delegate only (banned Arabic 403, deleted/missing Arabic 404, stranger Arabic 403), conditional status claim; loser Arabic 409 zero state change; malformed UUID Arabic 404 before any query.
-- Spec `delegate-accept.spec.ts` (2 tests).
+## T66 — سجلات منظمة ومعرّف طلب لكل استدعاء
+- Gap: no request-id or structured logging; tracing a launch error would be guesswork.
+- `api/src/core/request-log.policy.ts` (new, single source): valid incoming `x-request-id` respected (8-128 safe chars), otherwise UUID generated; path sanitized (query stripped, token/JWT-like segments redacted, UUIDs kept); one JSON log line per request {ts,level,msg,requestId,method,path,status,durationMs} — never headers/bodies/query/tokens.
+- `request-log.middleware.ts`: runs before guards (401/429 also carry id + log line), sets `x-request-id` response header, idempotent so /uploads fallthrough to Nest never double-logs or re-ids; same handler wired in main.ts for static /uploads, whose 429 body now carries requestId.
+- Spec `request-log.spec.ts` (2 tests).
 
-## T64 — التحقق من البيئة عند الإقلاع والإغلاق الآمن
-- Gap: env read scattered, production could boot half-configured and fail per-request; no shutdown hooks, deploy/restart dropped in-flight requests and Prisma connections.
-- `api/src/core/env.policy.ts` (new, single source): production requires DATABASE_URL postgres:// and JWT_SECRET >=32 chars, https API_BASE_URL/CORS_ORIGINS; PORT/RATE_LIMIT_PER_MIN/TRUST_PROXY/NODE_ENV validated everywhere; errors name variables only, never echo secret values. Optional SMS/payment/storage/push stay optional (clean degraded mode by design).
-- `main.ts`: validateEnv before NestFactory/listen (fail fast), enableShutdownHooks (Prisma onModuleDestroy disconnect runs on SIGTERM/SIGINT), listen on validated port.
-- Spec `env.spec.ts` (2 tests).
+## T67 — فحص جاهزية عميق /ready
+- Gap: /health awaited the DB with no timeout (a hung DB hangs the probe), no readiness gate, no latency/uptime.
+- `api/src/core/health.policy.ts` (new, single source): DB check raced against 2000ms timeout with latency; single-flight wrapper bounds concurrent probes to ONE underlying query even while hung (Prisma query itself cannot be cancelled — disclosed); readiness = DB up, optional storage/push degraded reported without secrets and never blocking.
+- `app.controller.ts`: /health shape backward compatible + dbLatencyMs/uptimeSec, timeout-bounded; new GET /ready returns ready/not_ready body, 503 when DB down/timed out. /ready rate-limit exempt like /health.
+- Spec `health.spec.ts` (2 tests) + ready up/down test in `app.controller.spec.ts`.
 
-## T65 — تحديد معدل الطلبات عالميًا
-- Gap: no global rate limit; per-endpoint caps only (OTP/chat/report). Listing search/flood unbounded.
-- `api/src/core/rate-limit.policy.ts` (new, single source, no new dependency): fixed window per IP, default 600/min (shared mobile NAT; RATE_LIMIT_PER_MIN overrides), /health and / exempt, key store capped at 10000 with expired-only eviction (active quotas never evicted; full-of-active allows untracked, bounded memory). In-memory = per instance; Redis when scaling past one instance.
-- `rate-limit.guard.ts` APP_GUARD in app.module: Arabic 429 + Retry-After + X-RateLimit-Remaining; same shared limiter guards static /uploads in main.ts (static bypasses Nest guards). TRUST_PROXY=1 opt-in for real client IP behind one trusted proxy.
-- Spec `rate-limit.spec.ts` (2 tests). `scripts/smoke.sh`: delegate-accept 401, /health 200, rate-limit header present.
+## T68 — عقد أخطاء API موحد
+- Gap: error shapes varied (string vs object vs Nest default English); no requestId in error bodies.
+- `api/src/core/error-contract.policy.ts` (new, single source): every error {statusCode, code, message (Arabic), requestId, timestamp, path}; Arabic 4xx messages pass through, framework English becomes Arabic fallback (original in details, 4xx only), validation arrays become Arabic message + details; every 5xx is generic Arabic — internal messages/stacks dropped, health fields whitelisted AND value-validated (nested secrets cannot smuggle through).
+- `error-contract.filter.ts` APP_FILTER in app.module; 5xx logs server-side JSON {requestId,status,errorName-whitelisted} only. Express error handler in main.ts covers static/body-parser errors outside Nest's filter.
+- Spec `error-contract.spec.ts` (2 tests). `scripts/smoke.sh`: /ready 200, x-request-id header, 404 contract body with requestId.
 
 ## Proof (real numbers)
-Real policy code executed on this VM (Node type-stripping): 19/19 passed — dev defaults port 3000/rate 600; prod missing db+jwt refused, jwt 31 refused/32 accepted, port 99999/abc refused, NODE_ENV staging refused, rate 5 refused, http API URL in prod refused, secret values not echoed; limiter remaining 2->0, 4th hit blocked retryAfter 57s, other IP allowed, next window allowed, health exempt, 50 keys capped at 5 (test cap); accept only confirmed; double conditional claim settles once.
-
-## Verification honesty
-- Verified here: 19/19 simulation above; brace/paren balance on batch .ts; no setState in batch; smoke.sh bash -n.
-- NOT verified here: api vitest/build, flutter analyze/test could not run on this VM (no node_modules, no flutter/dart) — GitHub CI is the pending verification gate; real Postgres row locks, shutdown-hook behavior and proxy IP handling unproven locally. CI result not observable from here = pending, not claimed green.
-- Next T66: structured logging + request-id (audit confirmed absent in api/src) or health/readiness depth — decide from code, not invented.
+Real policy code executed on this VM (Node type-stripping): 30/30 passed (23 + 7 Codex-finding regressions) — valid id kept, space/newline/200-char ids regenerated, UUID generated, query token stripped, JWT/long path segments redacted while UUID kept, log levels info/warn/error, hung DB check timed out at 30ms (test timeout), 5 concurrent hung probes = 1 underlying query, ready with degraded optional services, not_ready on DB down, /ready rate-exempt, Arabic 409/429 passthrough with code+requestId, English 404 -> Arabic fallback, 500/503 no secret/stack leak, nested services secret dropped, invalid health values dropped, validation array -> Arabic + 2 details, unknown error -> 500 generic. smoke.sh bash syntax OK.
+NOT verified here: Nest build/unit tests/CI (no node_modules on this VM; CI is the pending gate), live /ready against a real database, deployment, SMS, payment. Quality gate: rules pack respected (backend-only; no Flutter/setState change), single-source policies, Arabic RTL-facing messages, no secrets logged or returned.
