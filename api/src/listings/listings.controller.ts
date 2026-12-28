@@ -4,16 +4,21 @@ import { ListingsService } from './listings.service.js';
 
 @Controller('listings')
 export class ListingsController {
-    constructor(private listings: ListingsService) { }
+  constructor(private listings: ListingsService) {}
 
-    @Get()
-    browse(@Query() query: any) {
-        return this.listings.browse(query);
-    }
+  @Get()
+  browse(@Query() query: any) {
+    return this.listings.browse(query);
+  }
 
-    @UseGuards(AuthGuard)
-    @Post()
-    create(@Req() req: any, @Body() body: any) {
-        return this.listings.create(req.user.sub, body);
-    }
+  @Get('governorates')
+  governorates() {
+    return this.listings.governorates();
+  }
+
+  @UseGuards(AuthGuard)
+  @Post()
+  create(@Req() req: any, @Body() body: any) {
+    return this.listings.create(req.user.sub, body);
+  }
 }

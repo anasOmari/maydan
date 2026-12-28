@@ -1,10 +1,12 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'core/api.dart';
 import 'features/listing_details.dart';
 import 'features/login_screen.dart';
+import 'features/publish_listing/presentation/publish_listing_screen.dart';
 import 'features/section_details.dart';
 
-void main() => runApp(const MaydanApp());
+void main() => runApp(const ProviderScope(child: MaydanApp()));
 
 class MaydanApp extends StatelessWidget {
   const MaydanApp({super.key});
@@ -79,6 +81,23 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> openPublish() async {
+    if (Api.token == null || Api.token!.isEmpty) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+      );
+      if (!mounted) return;
+      setState(() {});
+      if (Api.token == null || Api.token!.isEmpty) return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const PublishListingScreen()),
+    );
+    if (mounted) pick(section);
+  }
+
   @override
   Widget build(BuildContext context) {
     final loggedIn = Api.token != null && Api.token!.isNotEmpty;
@@ -93,6 +112,11 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: openLogin,
           ),
         ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: openPublish,
+        icon: const Icon(Icons.add),
+        label: const Text('انشر إعلان'),
       ),
       body: Column(
         children: [

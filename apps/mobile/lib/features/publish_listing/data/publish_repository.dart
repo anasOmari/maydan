@@ -1,0 +1,44 @@
+import '../../../core/api.dart';
+
+/// Repository interface (DIP): presentation/application depend on this,
+/// never on the API directly. Repositories are the only layer calling Api.
+abstract interface class PublishRepository {
+  Future<List<Map<String, dynamic>>> governorates();
+  Future<Map<String, dynamic>> publish({
+    required String section,
+    required String title,
+    required String description,
+    required num price,
+    required String governorateId,
+  });
+}
+
+class ApiPublishRepository implements PublishRepository {
+  const ApiPublishRepository();
+
+  @override
+  Future<List<Map<String, dynamic>>> governorates() async {
+    final items = await Api.governorates();
+    return items
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> publish({
+    required String section,
+    required String title,
+    required String description,
+    required num price,
+    required String governorateId,
+  }) {
+    return Api.createListing(
+      section: section,
+      title: title,
+      description: description,
+      price: price,
+      governorateId: governorateId,
+    );
+  }
+}

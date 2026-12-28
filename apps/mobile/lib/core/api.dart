@@ -80,6 +80,36 @@ class Api {
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
+  static Future<List<dynamic>> governorates() async {
+    final res = await http.get(Uri.parse('$baseUrl/listings/governorates'));
+    if (res.statusCode != 200) {
+      throw Exception('Governorates failed ${res.statusCode}: ${res.body}');
+    }
+    final data = jsonDecode(res.body);
+    return data is List ? data : (data['items'] ?? []);
+  }
+
+  static Future<Map<String, dynamic>> createListing({
+    required String section,
+    required String title,
+    required String description,
+    required num price,
+    required String governorateId,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/listings'),
+      headers: _headers,
+      body: jsonEncode({
+        'section': section,
+        'title': title,
+        'description': description,
+        'price': price,
+        'governorateId': governorateId,
+      }),
+    );
+    return _decode(res, 'Create listing');
+  }
+
   static Future<Map<String, dynamic>> createBooking({
     required String listingId,
     required DateTime startDate,
