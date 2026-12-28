@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../notifications/application/push_token_providers.dart';
 import '../data/auth_repository.dart';
+import '../domain/auth_errors.dart';
 
 final authRepositoryProvider = Provider<AuthRepository>(
   (ref) => const ApiAuthRepository(),
@@ -57,7 +58,7 @@ class AuthNotifier extends Notifier<AuthState> {
       return null;
     } catch (e) {
       state = state.copyWith(busy: false);
-      return '$e'.replaceFirst('Exception: ', '');
+      return authErrorMessageAr(e);
     }
   }
 
@@ -78,7 +79,7 @@ class AuthNotifier extends Notifier<AuthState> {
       return null;
     } catch (e) {
       state = state.copyWith(busy: false);
-      return '$e'.replaceFirst('Exception: ', '');
+      return authErrorMessageAr(e);
     }
   }
 

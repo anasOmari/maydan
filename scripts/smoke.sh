@@ -27,4 +27,10 @@ check "invalid verifiedOnly rejected" 400 "/listings?section=farm&verifiedOnly=y
 # needs an authenticated dated booking, covered by unit tests).
 code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/bookings")"
 if [ "${code}" = 401 ]; then echo "OK: create booking without token rejected -> ${code}"; else echo "FAIL: create booking without token -> ${code} (expected 401)"; fail=1; fi
+# T51-T53: abuse-guarded endpoints reject unauthenticated calls
+# (OTP cap / report dedup / chat flood need auth+DB, covered by unit tests).
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/trust/reports")"
+if [ "${code}" = 401 ]; then echo "OK: create report without token rejected -> ${code}"; else echo "FAIL: create report without token -> ${code} (expected 401)"; fail=1; fi
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/chat/start")"
+if [ "${code}" = 401 ]; then echo "OK: start chat without token rejected -> ${code}"; else echo "FAIL: start chat without token -> ${code} (expected 401)"; fail=1; fi
 [ "${fail}" = 0 ] && echo "OK: smoke passed (${base})" || { echo "FAIL: smoke"; exit 1; }

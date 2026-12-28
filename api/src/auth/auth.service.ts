@@ -1,11 +1,20 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
   Injectable,
 } from '@nestjs/common';
 import { createHash, randomInt } from 'crypto';
 import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  isAtOtpRequestLimit,
+  isValidJordanPhone,
+  OTP_INVALID_PHONE_MESSAGE_AR,
+  OTP_RATE_LIMIT_MESSAGE_AR,
+  otpRequestWindowStart,
+  shouldLogOtpCode,
+} from './otp-abuse.policy.js';
 import { TokenService } from './token.service.js';
 
 @Injectable()
@@ -29,18 +38,40 @@ export class AuthService {
     }
   }
 
-  async requestOtp(phone: string) {
-    await this.assertPhoneNotBanned(phone);
+  async requestOtp(phone: string, now: Date = new Date()) {
+    if (!isValidJordanPhone(phone)) {
+      throw new BadRequestException(OTP_INVALID_PHONE_MESSAGE_AR);
+    }
+    const normalized = phone.trim();
+    await this.assertPhoneNotBanned(normalized);
     const code = String(randomInt(100000, 1000000));
-    await this.prisma.otpCode.create({
-      data: {
-        phone,
-        codeHash: this.hash(code),
-        purpose: 'login',
-        expiresAt: new Date(Date.now() + 5 * 60 * 1000),
-      },
+    // T51: count + create under a per-phone advisory lock so parallel
+    // requests cannot both pass the cap; every row in the window
+    // counts (consumed/expired too), bounding SMS cost and guessing.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'otp:' + normalized}))`;
+      const requestsInWindow = await tx.otpCode.count({
+        where: {
+          phone: normalized,
+          purpose: 'login',
+          createdAt: { gt: otpRequestWindowStart(now) },
+        },
+      });
+      if (isAtOtpRequestLimit(requestsInWindow)) {
+        throw new HttpException(OTP_RATE_LIMIT_MESSAGE_AR, 429);
+      }
+      await tx.otpCode.create({
+        data: {
+          phone: normalized,
+          codeHash: this.hash(code),
+          purpose: 'login',
+          expiresAt: new Date(now.getTime() + 5 * 60 * 1000),
+        },
+      });
     });
-    console.log(`OTP for ${phone}: ${code}`);
+    if (shouldLogOtpCode(process.env.NODE_ENV)) {
+      console.log(`OTP for ${normalized}: ${code}`);
+    }
     return { sent: true };
   }
 

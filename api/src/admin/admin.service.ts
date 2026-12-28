@@ -23,6 +23,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   AUTO_SUSPEND_CONFIRMED_REPORTS_THRESHOLD,
+  countDistinctReporters,
   REPORT_STATUS,
   shouldAutoSuspendListing,
 } from './moderation.policy.js';
@@ -129,10 +130,12 @@ export class AdminService {
     const confirmedCounts = new Map<string, number>();
     await Promise.all(
       listingIds.map(async (listingId) => {
-        const count = await this.prisma.report.count({
+        // T52: distinct confirmed reporters, not raw report rows.
+        const rows = await this.prisma.report.findMany({
           where: { listingId, status: REPORT_STATUS.confirmed },
+          select: { reporterId: true },
         });
-        confirmedCounts.set(listingId, count);
+        confirmedCounts.set(listingId, countDistinctReporters(rows));
       }),
     );
 
@@ -191,12 +194,15 @@ export class AdminService {
     let listingStatus: ListingStatus | null = report.listing?.status ?? null;
 
     if (report.listingId) {
-      confirmedReportsCount = await this.prisma.report.count({
+      // T52: distinct confirmed reporters, not raw report rows.
+      const confirmedRows = await this.prisma.report.findMany({
         where: {
           listingId: report.listingId,
           status: REPORT_STATUS.confirmed,
         },
+        select: { reporterId: true },
       });
+      confirmedReportsCount = countDistinctReporters(confirmedRows);
 
       if (
         decision === 'confirm' &&
