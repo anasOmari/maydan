@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'booking_screen.dart';
-import 'section_details.dart';
+import '../../bookings/presentation/booking_screen.dart';
+import '../domain/section_meta.dart';
 
 class ListingDetailsScreen extends StatelessWidget {
   final Map listing;

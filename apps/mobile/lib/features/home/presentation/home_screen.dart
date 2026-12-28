@@ -1,0 +1,204 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../auth/application/auth_providers.dart';
+import '../../auth/presentation/login_screen.dart';
+import '../../bookings/presentation/my_bookings_screen.dart';
+import '../../kyc/presentation/kyc_screen.dart';
+import '../../listings/application/listings_providers.dart';
+import '../../listings/domain/section_meta.dart';
+import '../../listings/presentation/listing_details_screen.dart';
+import '../../publish_listing/presentation/publish_listing_screen.dart';
+
+class HomeScreen extends ConsumerWidget {
+  const HomeScreen({super.key});
+
+  Future<bool> _ensureLogin(BuildContext context, WidgetRef ref) async {
+    if (ref.read(authProvider).loggedIn) return true;
+    final ok = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+    );
+    return ok == true && ref.read(authProvider).loggedIn;
+  }
+
+  Future<void> _openLogin(BuildContext context, WidgetRef ref) async {
+    if (!ref.read(authProvider).loggedIn) {
+      await _ensureLogin(context, ref);
+      return;
+    }
+    final me = await ref
+        .read(authProvider.notifier)
+        .me()
+        .catchError((_) => <String, dynamic>{});
+    if (!context.mounted) return;
+    await showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('حسابي'),
+        content: Text(
+            'الهاتف: ${me['phone'] ?? ref.read(authProvider).phone ?? ''}\n'
+            'الأدوار: ${me['roles'] ?? ''}'),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await ref.read(authProvider.notifier).logout();
+              if (context.mounted) Navigator.pop(context);
+            },
+            child: const Text('تسجيل خروج'),
+          ),
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('إغلاق')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openGuarded(
+    BuildContext context,
+    WidgetRef ref,
+    Widget screen, {
+    bool refreshListings = false,
+  }) async {
+    if (!await _ensureLogin(context, ref)) return;
+    if (!context.mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => screen),
+    );
+    if (refreshListings) ref.invalidate(listingsProvider);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final section = ref.watch(selectedSectionProvider);
+    final listings = ref.watch(listingsProvider);
+    final loggedIn = ref.watch(authProvider).loggedIn;
+    final meta = SectionMeta.of(section);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('ميدان — خدمات الأردن'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.event_note),
+            tooltip: 'حجوزاتي',
+            onPressed: () =>
+                _openGuarded(context, ref, const MyBookingsScreen()),
+          ),
+          IconButton(
+            icon: const Icon(Icons.verified_user),
+            tooltip: 'توثيق الحساب',
+            onPressed: () =>
+                _openGuarded(context, ref, const KycScreen()),
+          ),
+          IconButton(
+            icon: Icon(loggedIn ? Icons.account_circle : Icons.login),
+            tooltip: loggedIn ? 'حسابي' : 'تسجيل الدخول',
+            onPressed: () => _openLogin(context, ref),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _openGuarded(
+          context,
+          ref,
+          const PublishListingScreen(),
+          refreshListings: true,
+        ),
+        icon: const Icon(Icons.add),
+        label: const Text('انشر إعلان'),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: Row(
+              children: [
+                _chip(ref, section, 'tourism', 'سياحة'),
+                const SizedBox(width: AppSpacing.sm),
+                _chip(ref, section, 'farm', 'مزارع'),
+                const SizedBox(width: AppSpacing.sm),
+                _chip(ref, section, 'market', 'سوق'),
+              ],
+            ),
+          ),
+          Card(
+            margin: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            child: ListTile(
+              leading: Icon(meta.icon, size: 32),
+              title: Text('قسم ${meta.label}'),
+              subtitle: Text(meta.tagline),
+              trailing: Text('السعر ${meta.unit}'),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Expanded(
+            child: listings.when(
+              loading: () =>
+                  const Center(child: CircularProgressIndicator()),
+              error: (error, _) => Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('ما قدرنا نتصل بالسيرفر: $error'),
+                    const SizedBox(height: AppSpacing.md),
+                    FilledButton(
+                      onPressed: () =>
+                          ref.invalidate(listingsProvider),
+                      child: const Text('حاول مرة ثانية'),
+                    ),
+                  ],
+                ),
+              ),
+              data: (items) {
+                if (items.isEmpty) {
+                  return Center(
+                      child:
+                          Text('لا توجد إعلانات بعد في قسم ${meta.label}'));
+                }
+                return ListView.builder(
+                  itemCount: items.length,
+                  itemBuilder: (context, i) {
+                    final it = items[i] as Map;
+                    return Card(
+                      margin: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md, vertical: 6),
+                      child: ListTile(
+                        leading: Icon(meta.icon),
+                        title: Text('${it['title'] ?? 'بدون عنوان'}'),
+                        subtitle: Text('${it['description'] ?? ''}'),
+                        trailing: Text(
+                          '${it['price']} د.أ\n${meta.unit}',
+                          textAlign: TextAlign.center,
+                          style:
+                              const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ListingDetailsScreen(
+                                listing: it, sectionSlug: section),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chip(WidgetRef ref, String current, String value, String label) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: current == value,
+      onSelected: (_) =>
+          ref.read(selectedSectionProvider.notifier).pick(value),
+    );
+  }
+}

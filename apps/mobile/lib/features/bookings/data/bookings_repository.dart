@@ -5,6 +5,13 @@ import '../../../core/api.dart';
 abstract interface class BookingsRepository {
   Future<List<dynamic>> mine();
   Future<Map<String, dynamic>> cancel(String bookingId);
+  Future<Map<String, dynamic>> create({
+    required String listingId,
+    required DateTime startDate,
+    required DateTime endDate,
+    required int guests,
+    required int quantity,
+  });
 }
 
 class ApiBookingsRepository implements BookingsRepository {
@@ -16,4 +23,20 @@ class ApiBookingsRepository implements BookingsRepository {
   @override
   Future<Map<String, dynamic>> cancel(String bookingId) =>
       Api.cancelBooking(bookingId);
+
+  @override
+  Future<Map<String, dynamic>> create({
+    required String listingId,
+    required DateTime startDate,
+    required DateTime endDate,
+    required int guests,
+    required int quantity,
+  }) =>
+      Api.createBooking(
+        listingId: listingId,
+        startDate: startDate,
+        endDate: endDate,
+        guests: guests,
+        quantity: quantity,
+      );
 }

@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import '../../section_details.dart';
+import '../../listings/domain/section_meta.dart';
 import '../application/publish_providers.dart';
 
 class PublishListingScreen extends ConsumerStatefulWidget {

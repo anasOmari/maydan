@@ -1,15 +1,36 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'storage/token_storage.dart';
 
+/// Single HTTP client (core layer). The access token lives in secure
+/// storage (Keychain/Keystore) and is cached in memory only after
+/// [init] loads it at startup; it is never kept in plain preferences.
 class Api {
   static const baseUrl = 'http://localhost:3000';
-  static String? token;
-  static String? phone;
+  static final TokenStorage _storage = SecureTokenStorage();
+  static String? _token;
+  static String? _phone;
+
+  static String? get token => _token;
+  static String? get phone => _phone;
+  static bool get isLoggedIn => _token != null && _token!.isNotEmpty;
+
+  /// Load the persisted token/phone once, before runApp.
+  static Future<void> init() async {
+    _token = await _storage.readToken();
+    _phone = await _storage.readPhone();
+  }
+
+  static Future<void> _saveSession(String token, String phone) async {
+    _token = token;
+    _phone = phone;
+    await _storage.saveToken(token);
+    await _storage.savePhone(phone);
+  }
 
   static Map<String, String> get _headers => {
         'Content-Type': 'application/json',
-        if (token != null && token!.isNotEmpty)
-          'Authorization': 'Bearer $token',
+        if (isLoggedIn) 'Authorization': 'Bearer $_token',
       };
 
   static Map<String, dynamic> _decode(http.Response res, String what) {
@@ -32,7 +53,7 @@ class Api {
       body: jsonEncode({'phone': phoneNumber}),
     );
     _decode(res, 'Request OTP');
-    phone = phoneNumber;
+    _phone = phoneNumber;
   }
 
   static Future<Map<String, dynamic>> verifyOtp(
@@ -47,8 +68,7 @@ class Api {
     if (access == null || '$access'.isEmpty) {
       throw Exception('Verify OTP returned no accessToken: $data');
     }
-    token = '$access';
-    phone = phoneNumber;
+    await _saveSession('$access', phoneNumber);
     return data;
   }
 
@@ -57,9 +77,10 @@ class Api {
     return _decode(res, 'Me');
   }
 
-  static void logout() {
-    token = null;
-    phone = null;
+  static Future<void> logout() async {
+    _token = null;
+    _phone = null;
+    await _storage.clear();
   }
 
   static Future<List<dynamic>> listings(String section) async {
