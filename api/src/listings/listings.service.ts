@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -14,6 +15,18 @@ import {
 } from '../core/contact-leak.policy.js';
 import { normalizeArabicText } from '../core/arabic-text.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  isAtListingDailyLimit,
+  LISTING_DESCRIPTION_TOO_LONG_MESSAGE_AR,
+  LISTING_PRICE_TOO_HIGH_MESSAGE_AR,
+  LISTING_RATE_LIMIT_MESSAGE_AR,
+  LISTING_TITLE_TOO_LONG_MESSAGE_AR,
+  listingWindowStart,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_LISTING_PRICE,
+  MAX_TITLE_LENGTH,
+  textLength,
+} from './listing-creation.policy.js';
 import { StorageService } from '../storage/storage.service.js';
 import {
   DUPLICATE_REVIEW_MESSAGE_AR,
@@ -81,7 +94,7 @@ export class ListingsService {
     return this.prisma.governorate.findMany({ orderBy: { nameAr: 'asc' } });
   }
 
-  async create(sellerId: string, body: any) {
+  async create(sellerId: string, body: any, now: Date = new Date()) {
     const seller = await this.prisma.user.findUnique({
       where: { id: sellerId },
       select: { isActive: true },
@@ -101,8 +114,20 @@ export class ListingsService {
     if (description.length < 10) {
       throw new BadRequestException('Description is too short');
     }
+    // T56: bounded text/price (spam + storage guard), Arabic 400.
+    if (textLength(title) > MAX_TITLE_LENGTH) {
+      throw new BadRequestException(LISTING_TITLE_TOO_LONG_MESSAGE_AR);
+    }
+    if (textLength(description) > MAX_DESCRIPTION_LENGTH) {
+      throw new BadRequestException(
+        LISTING_DESCRIPTION_TOO_LONG_MESSAGE_AR,
+      );
+    }
     if (!Number.isFinite(price) || price <= 0) {
       throw new BadRequestException('Price must be greater than zero');
+    }
+    if (price > MAX_LISTING_PRICE) {
+      throw new BadRequestException(LISTING_PRICE_TOO_HIGH_MESSAGE_AR);
     }
     if (!body.governorateId) {
       throw new BadRequestException('Governorate is required');
@@ -112,87 +137,105 @@ export class ListingsService {
     });
     if (!governorate) throw new BadRequestException('Unknown governorate');
 
-    let categoryId: string | undefined = body.categoryId
-      ? String(body.categoryId)
-      : undefined;
-    if (!categoryId) {
-      let category = await this.prisma.category.findFirst({
-        where: { section },
-      });
-      if (!category) {
-        category = await this.prisma.category.create({
-          data: {
-            section,
-            nameAr: DEFAULT_CATEGORY_NAMES[section] ?? section,
+    // T56: daily creation cap under a per-seller advisory lock.
+    // Count + category + checks + create share ONE transaction, so
+    // a refused flood writes zero rows (no orphan category either)
+    // and parallel creates cannot both slip past the cap.
+    const { created, contactCheck, duplicateCheck, priceCheck } =
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'listing-create:' + sellerId}))`;
+        const listingsToday = await tx.listing.count({
+          where: {
+            sellerId,
+            createdAt: { gt: listingWindowStart(now) },
           },
         });
-      }
-      categoryId = category.id;
-    }
+        if (isAtListingDailyLimit(listingsToday)) {
+          throw new HttpException(LISTING_RATE_LIMIT_MESSAGE_AR, 429);
+        }
+        let categoryId: string | undefined = body.categoryId
+          ? String(body.categoryId)
+          : undefined;
+        if (!categoryId) {
+          let category = await tx.category.findFirst({
+            where: { section },
+          });
+          if (!category) {
+            category = await tx.category.create({
+              data: {
+                section,
+                nameAr: DEFAULT_CATEGORY_NAMES[section] ?? section,
+              },
+            });
+          }
+          categoryId = category.id;
+        }
 
-    const comparables = await this.prisma.listing.findMany({
-      where: {
-        section,
-        categoryId,
-        status: ListingStatus.active,
-        seller: { isActive: true },
-      },
-      select: { price: true },
-    });
-    const priceCheck = evaluateListingPrice(
-      price,
-      comparables.map((c) => Number(c.price)),
-    );
+        const comparables = await tx.listing.findMany({
+          where: {
+            section,
+            categoryId,
+            status: ListingStatus.active,
+            seller: { isActive: true },
+          },
+          select: { price: true },
+        });
+        const priceCheck = evaluateListingPrice(
+          price,
+          comparables.map((c) => Number(c.price)),
+        );
 
-    // T41: duplicate flood guard — same seller, same section+category,
-    // active or pending_review original with normalized-equal title or
-    // near-identical description holds the new listing for admin review.
-    const duplicateCandidates = await this.prisma.listing.findMany({
-      where: {
-        sellerId,
-        section,
-        categoryId,
-        status: { in: [ListingStatus.active, ListingStatus.pending_review] },
-      },
-      select: { id: true, title: true, description: true },
-    });
-    const duplicateCheck = evaluateDuplicateListing(
-      title,
-      description,
-      duplicateCandidates,
-    );
-    // T42: off-platform contact leak in title/description holds the
-    // listing pending_review (hidden from browse), same queue pattern.
-    const contactCheck = evaluateListingContactLeak(title, description);
-    const held =
-      contactCheck.flagged || duplicateCheck.flagged || priceCheck.flagged;
+        // T41: duplicate flood guard — same seller, same section+category,
+        // active or pending_review original with normalized-equal title or
+        // near-identical description holds the new listing for admin review.
+        const duplicateCandidates = await tx.listing.findMany({
+          where: {
+            sellerId,
+            section,
+            categoryId,
+            status: { in: [ListingStatus.active, ListingStatus.pending_review] },
+          },
+          select: { id: true, title: true, description: true },
+        });
+        const duplicateCheck = evaluateDuplicateListing(
+          title,
+          description,
+          duplicateCandidates,
+        );
+        // T42: off-platform contact leak in title/description holds the
+        // listing pending_review (hidden from browse), same queue pattern.
+        const contactCheck = evaluateListingContactLeak(title, description);
+        const held =
+          contactCheck.flagged || duplicateCheck.flagged || priceCheck.flagged;
 
-    const created = await this.prisma.listing.create({
-      data: {
-        sellerId,
-        section,
-        title,
-        description,
-        // T46: folded copies browse search matches against (same
-        // normalizeArabicText as q). No title/description edit path
-        // exists; a future one must update these with the text.
-        titleNormalized: normalizeArabicText(title),
-        descriptionNormalized: normalizeArabicText(description),
-        price,
-        priceUnit: PRICE_UNITS[section],
-        governorateId: governorate.id,
-        categoryId,
-        status: held ? ListingStatus.pending_review : ListingStatus.active,
-        riskScore: Math.max(
-          priceCheck.riskScore,
-          duplicateCheck.riskScore,
-          contactCheck.riskScore,
-        ),
-        duplicateOfId: duplicateCheck.matchedListingId,
-        duplicateReason: duplicateCheck.reason,
-        contactLeakType: contactCheck.type,
-        contactLeakSnippet: contactCheck.snippet,
-      },
+        const created = await tx.listing.create({
+          data: {
+            sellerId,
+            section,
+            title,
+            description,
+            // T46: folded copies browse search matches against (same
+            // normalizeArabicText as q). No title/description edit path
+            // exists; a future one must update these with the text.
+            titleNormalized: normalizeArabicText(title),
+            descriptionNormalized: normalizeArabicText(description),
+            price,
+            priceUnit: PRICE_UNITS[section],
+            governorateId: governorate.id,
+            categoryId,
+            status: held ? ListingStatus.pending_review : ListingStatus.active,
+            riskScore: Math.max(
+              priceCheck.riskScore,
+              duplicateCheck.riskScore,
+              contactCheck.riskScore,
+            ),
+            duplicateOfId: duplicateCheck.matchedListingId,
+            duplicateReason: duplicateCheck.reason,
+            contactLeakType: contactCheck.type,
+            contactLeakSnippet: contactCheck.snippet,
+          },
+        });
+      return { created, contactCheck, duplicateCheck, priceCheck };
     });
 
     return {

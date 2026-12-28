@@ -6,6 +6,10 @@ import {
   stalePendingWhere,
 } from '../bookings/booking-expiry.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  COMMISSION_RATE_MISSING_MESSAGE_AR,
+  resolveCommissionPlan,
+} from './commission-plan.policy.js';
 
 @Injectable()
 export class PaymentsService {
@@ -44,12 +48,41 @@ export class PaymentsService {
     if (booking.status !== 'pending_payment') {
       throw new BadRequestException('Booking already paid');
     }
+    // T55: commission follows the seller's real plan. 'pro' only
+    // for a benefit-active paid subscription in this section with
+    // its own paid invoice; expired/unpaid/wrong-section = basic.
+    const sellerSubs = await this.prisma.subscription.findMany({
+      where: {
+        userId: booking.listing.sellerId,
+        status: 'active',
+        startsAt: { lte: now },
+        endsAt: { gt: now },
+      },
+      include: { plan: true, invoices: true },
+      orderBy: { endsAt: 'desc' },
+    });
+    // Evaluate ALL benefit-active subs (Codex review): picking the
+    // latest-ending one first could hide a valid in-section pro.
+    const commissionPlan = sellerSubs.some(
+      (sub) =>
+        resolveCommissionPlan(sub, booking.listing.section, now) === 'pro',
+    )
+      ? 'pro'
+      : 'basic';
     const rate = await this.prisma.commissionRate.findUnique({
       where: {
-        section_plan: { section: booking.listing.section, plan: 'basic' },
+        section_plan: {
+          section: booking.listing.section,
+          plan: commissionPlan,
+        },
       },
     });
-    const percent = Number(rate?.percent ?? 0);
+    // T55: a missing rate row must never silently mean 0% — refuse
+    // before claiming the booking or writing any payment row.
+    if (!rate) {
+      throw new BadRequestException(COMMISSION_RATE_MISSING_MESSAGE_AR);
+    }
+    const percent = Number(rate.percent);
     const amount = Number(booking.totalAmount);
     const commission = Math.round(amount * percent) / 100;
     const sellerNet = amount - commission;
@@ -96,6 +129,7 @@ export class PaymentsService {
     });
     return {
       payment,
+      commissionPlan,
       commissionPercent: percent,
       commissionAmount: commission,
       sellerNetAmount: sellerNet,

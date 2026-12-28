@@ -33,4 +33,8 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: applica
 if [ "${code}" = 401 ]; then echo "OK: create report without token rejected -> ${code}"; else echo "FAIL: create report without token -> ${code} (expected 401)"; fail=1; fi
 code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/chat/start")"
 if [ "${code}" = 401 ]; then echo "OK: start chat without token rejected -> ${code}"; else echo "FAIL: start chat without token -> ${code} (expected 401)"; fail=1; fi
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"planCode":"pro_farm"}' "${base}/subscriptions")"
+if [ "${code}" = 401 ]; then echo "OK: subscribe without token rejected -> ${code}"; else echo "FAIL: subscribe without token -> ${code} (expected 401)"; fail=1; fi
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/listings")"
+if [ "${code}" = 401 ]; then echo "OK: create listing without token rejected -> ${code}"; else echo "FAIL: create listing without token -> ${code} (expected 401)"; fail=1; fi
 [ "${fail}" = 0 ] && echo "OK: smoke passed (${base})" || { echo "FAIL: smoke"; exit 1; }
