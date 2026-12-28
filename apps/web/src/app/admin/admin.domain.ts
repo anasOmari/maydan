@@ -60,6 +60,25 @@ export type ResolveDisputeResponse = {
   currency: string;
 };
 
+export type UserBanStatus = 'active' | 'banned';
+
+export type FlaggedUser = {
+  id: string;
+  phone: string;
+  fullName: string | null;
+  isActive: boolean;
+  banStatus: UserBanStatus;
+  suspendedListingsCount: number;
+  reportsCount: number;
+};
+
+export type UserBanResponse = {
+  userId: string;
+  isActive: boolean;
+  banStatus: UserBanStatus;
+  reason: string;
+};
+
 const LISTING_STATUS_LABELS: Record<string, string> = {
   active: 'نشط',
   pending_review: 'بانتظار المراجعة',
@@ -82,6 +101,11 @@ const DISPUTE_DECISION_LABELS: Record<DisputeDecision, string> = {
   release_provider: 'تحرير كامل لمقدم الخدمة',
 };
 
+const USER_BAN_STATUS_LABELS: Record<UserBanStatus, string> = {
+  active: 'نشط',
+  banned: 'محظور',
+};
+
 export function listingStatusLabel(status: string | null | undefined): string {
   if (!status) return 'غير محدد';
   return LISTING_STATUS_LABELS[status] ?? status;
@@ -94,4 +118,8 @@ export function bookingStatusLabel(status: string | null | undefined): string {
 
 export function disputeDecisionLabel(decision: DisputeDecision): string {
   return DISPUTE_DECISION_LABELS[decision];
+}
+
+export function userBanStatusLabel(status: UserBanStatus): string {
+  return USER_BAN_STATUS_LABELS[status];
 }

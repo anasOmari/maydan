@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { calculateCancellationSettlement } from './cancellation.calculator.js';
 import {
@@ -17,6 +18,13 @@ export class BookingsService {
   constructor(private prisma: PrismaService) {}
 
   async create(customerId: string, body: any) {
+    const customer = await this.prisma.user.findUnique({
+      where: { id: customerId },
+      select: { isActive: true },
+    });
+    if (customer && !customer.isActive) {
+      throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+    }
     const listing = await this.prisma.listing.findUnique({
       where: { id: body.listingId },
     });

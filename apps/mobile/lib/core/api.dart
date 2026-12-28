@@ -44,7 +44,10 @@ class Api {
       data = res.body;
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('$what failed ${res.statusCode}: $data');
+      if (data is Map && data['message'] is String) {
+        throw Exception(data['message'] as String);
+      }
+      throw Exception('$what failed ${res.statusCode}');
     }
     return data is Map<String, dynamic> ? data : {'result': data};
   }

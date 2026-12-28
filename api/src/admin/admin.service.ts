@@ -15,6 +15,10 @@ import {
   REPORT_STATUS,
   shouldAutoSuspendListing,
 } from './moderation.policy.js';
+import {
+  USER_BAN_ACTIONS,
+  userBanStatusFromActive,
+} from './user-ban.policy.js';
 
 @Injectable()
 export class AdminService {
@@ -339,6 +343,137 @@ export class AdminService {
       refundAmount: settlement.refundAmount,
       providerReleasedAmount: settlement.providerReleasedAmount,
       currency: booking.currency,
+    };
+  }
+
+  async flaggedUsers(adminId: string) {
+    await this.requireAdmin(adminId);
+    const users = await this.prisma.user.findMany({
+      where: {
+        OR: [
+          { isActive: false },
+          { listings: { some: { status: ListingStatus.shadow_hold } } },
+          { listings: { some: { reports: { some: {} } } } },
+        ],
+      },
+      orderBy: { updatedAt: 'desc' },
+      select: {
+        id: true,
+        phone: true,
+        fullName: true,
+        isActive: true,
+        listings: {
+          select: {
+            status: true,
+            _count: { select: { reports: true } },
+          },
+        },
+      },
+    });
+
+    return users.map((u) => {
+      const suspendedListingsCount = u.listings.filter(
+        (l) => l.status === ListingStatus.shadow_hold,
+      ).length;
+      const reportsCount = u.listings.reduce(
+        (sum, l) => sum + (l._count?.reports ?? 0),
+        0,
+      );
+      return {
+        id: u.id,
+        phone: u.phone,
+        fullName: u.fullName,
+        isActive: u.isActive,
+        banStatus: userBanStatusFromActive(u.isActive),
+        suspendedListingsCount,
+        reportsCount,
+      };
+    });
+  }
+
+  async banUser(adminId: string, userId: string, reason: string) {
+    await this.requireAdmin(adminId);
+    if (adminId === userId) {
+      throw new BadRequestException('Admin cannot ban themselves');
+    }
+    const cleanReason =
+      typeof reason === 'string' ? reason.trim().slice(0, 500) : '';
+    if (cleanReason.length < 5) {
+      throw new BadRequestException('Ban reason must be at least 5 characters');
+    }
+
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    if (!user.isActive) {
+      throw new BadRequestException('User is already banned');
+    }
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { isActive: false },
+    });
+
+    await this.prisma.adminAuditLog.create({
+      data: {
+        adminId,
+        action: USER_BAN_ACTIONS.ban,
+        entity: 'user',
+        entityId: user.id,
+        details: {
+          reason: cleanReason,
+          decidedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    return {
+      userId: user.id,
+      isActive: false,
+      banStatus: userBanStatusFromActive(false),
+      reason: cleanReason,
+    };
+  }
+
+  async reinstateUser(adminId: string, userId: string, reason?: string) {
+    await this.requireAdmin(adminId);
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    if (user.isActive) {
+      throw new BadRequestException('User is not banned');
+    }
+
+    const cleanReason =
+      typeof reason === 'string' && reason.trim()
+        ? reason.trim().slice(0, 500)
+        : 'admin_reinstated';
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { isActive: true },
+    });
+
+    await this.prisma.adminAuditLog.create({
+      data: {
+        adminId,
+        action: USER_BAN_ACTIONS.reinstate,
+        entity: 'user',
+        entityId: user.id,
+        details: {
+          reason: cleanReason,
+          decidedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    return {
+      userId: user.id,
+      isActive: true,
+      banStatus: userBanStatusFromActive(true),
+      reason: cleanReason,
     };
   }
 }

@@ -48,4 +48,27 @@ export class AdminController {
   ) {
     return this.admin.resolveDispute(req.user.sub, id, body?.decision);
   }
+
+  @Get('users/flagged')
+  flaggedUsers(@Req() req: any) {
+    return this.admin.flaggedUsers(req.user.sub);
+  }
+
+  @Post('users/:id/ban')
+  banUser(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() body: { reason: string },
+  ) {
+    return this.admin.banUser(req.user.sub, id, body?.reason);
+  }
+
+  @Post('users/:id/reinstate')
+  reinstateUser(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() body: { reason?: string },
+  ) {
+    return this.admin.reinstateUser(req.user.sub, id, body?.reason);
+  }
 }

@@ -57,7 +57,7 @@ class AuthNotifier extends Notifier<AuthState> {
       return null;
     } catch (e) {
       state = state.copyWith(busy: false);
-      return '$e';
+      return '$e'.replaceFirst('Exception: ', '');
     }
   }
 
@@ -78,7 +78,7 @@ class AuthNotifier extends Notifier<AuthState> {
       return null;
     } catch (e) {
       state = state.copyWith(busy: false);
-      return '$e';
+      return '$e'.replaceFirst('Exception: ', '');
     }
   }
 

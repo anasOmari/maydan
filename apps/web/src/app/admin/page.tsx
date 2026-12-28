@@ -4,12 +4,15 @@ import {
   bookingStatusLabel,
   disputeDecisionLabel,
   listingStatusLabel,
+  userBanStatusLabel,
   type DisputeDecision,
+  type FlaggedUser,
   type OpenDispute,
   type OpenReport,
   type PendingListing,
   type ResolveDisputeResponse,
   type ResolveReportResponse,
+  type UserBanResponse,
 } from './admin.domain';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
@@ -18,6 +21,8 @@ export default function AdminPage() {
   const [items, setItems] = useState<PendingListing[]>([]);
   const [reports, setReports] = useState<OpenReport[]>([]);
   const [disputes, setDisputes] = useState<OpenDispute[]>([]);
+  const [users, setUsers] = useState<FlaggedUser[]>([]);
+  const [banReasons, setBanReasons] = useState<Record<string, string>>({});
   const [token, setToken] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -29,10 +34,11 @@ export default function AdminPage() {
     setError('');
     try {
       const headers = { Authorization: `Bearer ${t}` };
-      const [listingsRes, reportsRes, disputesRes] = await Promise.all([
+      const [listingsRes, reportsRes, disputesRes, usersRes] = await Promise.all([
         fetch(`${API}/admin/listings/pending`, { headers }),
         fetch(`${API}/admin/reports/open`, { headers }),
         fetch(`${API}/admin/disputes/open`, { headers }),
+        fetch(`${API}/admin/users/flagged`, { headers }),
       ]);
       if (!listingsRes.ok) {
         setError(`خطأ تحميل الإعلانات (${listingsRes.status})`);
@@ -46,9 +52,14 @@ export default function AdminPage() {
         setError(`خطأ تحميل النزاعات (${disputesRes.status})`);
         return;
       }
+      if (!usersRes.ok) {
+        setError(`خطأ تحميل المستخدمين (${usersRes.status})`);
+        return;
+      }
       setItems(await listingsRes.json());
       setReports(await reportsRes.json());
       setDisputes(await disputesRes.json());
+      setUsers(await usersRes.json());
     } catch {
       setError('تعذر الاتصال بالخادم');
     } finally {
@@ -116,6 +127,33 @@ export default function AdminPage() {
     const result: ResolveDisputeResponse = await r.json();
     setNotice(
       `تم حسم النزاع (${disputeDecisionLabel(result.decision)}) — الحالة: ${bookingStatusLabel(result.status)} — المسترد للزبون: ${result.refundAmount} ${result.currency} — المحرر لمقدم الخدمة: ${result.providerReleasedAmount} ${result.currency}`,
+    );
+    await loadAll(token);
+  }
+
+  async function toggleUserBan(userId: string, action: 'ban' | 'reinstate') {
+    setError('');
+    setNotice('');
+    const reason = (banReasons[userId] ?? '').trim();
+    const r = await fetch(`${API}/admin/users/${userId}/${action}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(
+        action === 'ban'
+          ? { reason: reason || 'مخالفة متكررة لسياسات المنصة' }
+          : { reason: reason || 'إعادة تفعيل من الأدمن' },
+      ),
+    });
+    if (!r.ok) {
+      setError(`تعذر تنفيذ الإجراء على المستخدم (${r.status})`);
+      return;
+    }
+    const result: UserBanResponse = await r.json();
+    setNotice(
+      `تم تحديث حالة المستخدم — الحالة الحالية: ${userBanStatusLabel(result.banStatus)} — السبب: ${result.reason}`,
     );
     await loadAll(token);
   }
@@ -226,6 +264,50 @@ export default function AdminPage() {
               >
                 رفض البلاغ
               </button>
+            </div>
+          </div>
+        ))}
+      </section>
+
+      <section style={{ marginTop: 32 }}>
+        <h2>المستخدمون المبلّغ عنهم والمحظورون ({users.length})</h2>
+        {!loading && users.length === 0 && !error && (
+          <p>لا يوجد مستخدمون مبلّغ عنهم أو محظورون حاليًا.</p>
+        )}
+        {users.map((u) => (
+          <div
+            key={u.id}
+            style={{ border: '1px solid #ddd', padding: 12, marginTop: 8 }}
+          >
+            <div>
+              <b>{u.fullName ?? u.phone}</b> ({u.phone}) — الحالة:{' '}
+              <b>{userBanStatusLabel(u.banStatus)}</b> — إعلانات موقوفة:{' '}
+              {u.suspendedListingsCount} — بلاغات: {u.reportsCount}
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+              <input
+                placeholder="سبب الحظر أو إعادة التفعيل"
+                value={banReasons[u.id] ?? ''}
+                style={{ flex: 1, padding: 6 }}
+                onChange={(e) =>
+                  setBanReasons((prev) => ({ ...prev, [u.id]: e.target.value }))
+                }
+              />
+              {u.banStatus === 'active' ? (
+                <button
+                  onClick={() => toggleUserBan(u.id, 'ban')}
+                  style={{ minHeight: 40, padding: '6px 14px' }}
+                >
+                  حظر المستخدم
+                </button>
+              ) : (
+                <button
+                  onClick={() => toggleUserBan(u.id, 'reinstate')}
+                  style={{ minHeight: 40, padding: '6px 14px' }}
+                >
+                  إعادة تفعيل
+                </button>
+              )}
             </div>
           </div>
         ))}

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ListingStatus, Section } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
+import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 
@@ -47,6 +48,13 @@ export class ListingsService {
   }
 
   async create(sellerId: string, body: any) {
+    const seller = await this.prisma.user.findUnique({
+      where: { id: sellerId },
+      select: { isActive: true },
+    });
+    if (seller && !seller.isActive) {
+      throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+    }
     const section = body?.section as Section;
     if (!SECTIONS.includes(section)) {
       throw new BadRequestException('Section not available yet');
@@ -188,7 +196,10 @@ export class ListingsService {
   }
 
   async browse(query: any) {
-    const where: any = { status: ListingStatus.active };
+    const where: any = {
+      status: ListingStatus.active,
+      seller: { isActive: true },
+    };
     if (query.section) where.section = query.section;
     if (query.governorateId) where.governorateId = query.governorateId;
     return this.prisma.listing.findMany({

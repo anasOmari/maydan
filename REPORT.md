@@ -1,37 +1,35 @@
-DONE taskId=T37
-Result: Paid booking disputes & admin full-resolution flow implemented cleanly on existing Prisma models (`BookingStatus.disputed`, `Payment`, `Refund`, `Payout`, `AdminAuditLog`) with zero duplicate models: `POST /bookings/:id/dispute`, `GET /admin/disputes/open`, `POST /admin/disputes/:id/resolve` (`refund_customer` / `release_provider`), pure domain policy (`dispute.policy.ts`), completion freeze while disputed, idempotency, strict 401/403 authz, Flutter `MyBookingsScreen` open-dispute action, and Admin Web `/admin` open disputes queue. All builds, tests, security audit, and quality gate checks passed. No live deployment or real payment claimed.
+DONE taskId=T38
+Result: Admin user ban & reinstate flow implemented cleanly on existing Prisma models (`User.isActive`, `Listing.status`, `AdminAuditLog`) with zero duplicate models: `GET /admin/users/flagged`, `POST /admin/users/:id/ban`, `POST /admin/users/:id/reinstate`, pure domain constants (`user-ban.policy.ts`), 403 blocking on OTP login + listing/booking creation with old tokens, browse filtering via `seller: { isActive: true }` without mutating listing status, idempotency, self-ban prevention, strict 401/403 authz, Admin Web `/admin` flagged users section, and clean Arabic backend ban message surfaced at Flutter login. All builds, tests, security audit, and quality gate checks passed. No live deployment or real payment claimed.
 
 ## Step 1: Audit of Existing Schema & Code
 - **Already existed in `api/prisma/schema.prisma` (reused with zero schema duplication):**
-  - `BookingStatus.disputed` (already in enum alongside `confirmed`, `in_progress`, `completed`, `cancelled`, `refunded`).
-  - Escrow-held booking states: `confirmed` and `in_progress` with `Payment.status = held_in_escrow`.
-  - No separate `Dispute` model existed; reusing `BookingStatus.disputed` atomically guarantees one open dispute per booking and freezes completion/escrow release, while `AdminAuditLog` (`entity: "booking_dispute"`) stores dispute opening reason/party and admin resolution audit entries, and `Refund`/`Payout` record the single financial settlement entry.
-- **Implemented in T37:**
-  - `api/src/bookings/dispute.policy.ts`: single domain enum/constants (`DISPUTE_DECISIONS`, `DISPUTE_ALLOWED_BOOKING_STATUSES`, `resolveDisputeSettlement`).
-  - `POST /bookings/:id/dispute` (booking party only, 403 for non-party, 401 unauthenticated), explicit `disputed` freeze guard in `complete` & `completeDelegateTask`.
-  - `GET /admin/disputes/open` and `POST /admin/disputes/:id/resolve` (admin only, 403 non-admin, 401 unauthenticated).
-  - Flutter `MyBookingsScreen`: `فتح نزاع` button driven by `BookingStatus.disputableFromApi` (`domain/booking_status.dart`), zero status/money logic in presentation.
-  - Admin Web `/admin`: `النزاعات المفتوحة` section with `استرداد كامل للزبون` / `تحرير كامل لمقدم الخدمة` actions and backend resolution feedback in Arabic RTL (`admin.domain.ts` + `page.tsx`).
+  - `User.isActive` (`Boolean @default(true)`) — reused for ban (`false`) / active (`true`).
+  - `ListingsService.browse` previously filtered only `status: ListingStatus.active`; updated to `{ status: ListingStatus.active, seller: { isActive: true } }` so banning hides a user's listings without deleting or mutating their original `status`, and reinstatement restores them while keeping moderation-suspended (`shadow_hold`) listings hidden.
+  - `AdminAuditLog` (`entity: "user"`, `action: "user.ban" | "user.reinstate"`).
+- **Implemented in T38:**
+  - `api/src/admin/user-ban.policy.ts`: single domain constants (`USER_BAN_STATUS`, `USER_BAN_ACTIONS`, `BANNED_USER_MESSAGE_AR`).
+  - `AuthService` (`requestOtp` & `verifyOtp`), `ListingsService.create`, and `BookingsService.create`: reject banned users (`!user.isActive`) with **403 Forbidden** and the clean Arabic message (even with an old valid token).
+  - `AdminController` / `AdminService`: `GET /admin/users/flagged`, `POST /admin/users/:id/ban`, `POST /admin/users/:id/reinstate` (403 non-admin, 401 unauthenticated, self-ban rejected, idempotent).
+  - Admin Web `/admin` (`admin.domain.ts` + `page.tsx`): flagged/banned users queue with ban/reinstate actions and backend status/result display in Arabic RTL.
+  - Flutter (`api.dart` + `auth_providers.dart`): extracts clean backend `message` so `LoginScreen` displays the exact Arabic ban message from the backend with zero status logic in presentation.
 
-## Step 4: Verified Real Numbers & Security Tests (`api/src/bookings/dispute.spec.ts`)
-Tested on **two farm/market bookings (no delegate)** with **180.00 JOD** held in escrow each:
-- **Booking 1 (`b-farm-1`, 180.00 JOD escrow):**
-  - Customer opens dispute → status = `disputed`.
-  - Opening 2nd dispute on same booking → rejected (`BadRequestException`).
-  - Completing booking while disputed → rejected (`BadRequestException`).
-  - Admin resolves `refund_customer` → **`Refund = 180.00 JOD`**, **`Payout = 0.00 JOD`**, sum = **180.00 JOD**, status = `refunded`.
-  - Repeat resolve → rejected (`BadRequestException`), **0** duplicate ledger rows.
-- **Booking 2 (`b-market-2`, 180.00 JOD escrow):**
-  - Provider opens dispute → admin resolves `release_provider` → **`Refund = 0.00 JOD`**, **`Payout = 180.00 JOD`** (`kind: "dispute_release"`), sum = **180.00 JOD**, status = `completed`.
-  - Repeat resolve → rejected (`BadRequestException`), **0** duplicate ledger rows.
-- Opening dispute on `cancelled` or `completed` booking → rejected (`BadRequestException`).
-- `AdminAuditLog` holds both `dispute.resolved` entries (**2**).
-- **403 Forbidden** verified for non-party opening dispute and non-admin listing/resolving disputes; **401 Unauthorized** verified via `supertest` without token on all 3 dispute endpoints.
+## Step 4: Verified Real Numbers & Security Tests (`api/src/admin/user-ban.spec.ts`)
+- Provider with **2 active listings** (`l-1`, `l-2`) + **1 moderation-suspended listing** (`l-3`, `shadow_hold`):
+  - Before ban: `browse()` returns **2**.
+  - Admin self-ban: rejected (`BadRequestException`).
+  - Non-admin ban/reinstate: rejected (**403 Forbidden**).
+  - After admin bans provider: `browse()` returns **0**; both `l-1` and `l-2` remain in DB with `status === "active"`.
+  - Repeat ban: rejected (`BadRequestException`), `AdminAuditLog` has **exactly 1** `user.ban` entry.
+  - Banned OTP login (`requestOtp` & `verifyOtp`): rejected **403** with `تم حظر هذا الحساب لمخالفة سياسات المنصة.`.
+  - Banned listing creation & booking creation (with old token): rejected **403**.
+  - After admin reinstates provider: OTP login succeeds, `browse()` returns **2** (`l-1`, `l-2`), and moderation-suspended `l-3` stays **hidden**.
+  - Repeat reinstate: rejected (`BadRequestException`), `AdminAuditLog` has **exactly 1** `user.reinstate` entry.
+  - **401 Unauthorized** verified via `supertest` without token on all 3 admin user endpoints.
 
 ## Build & Test Evidence
-- `api`: `npm run build` OK; `npm test` OK (**8 test files, 19 tests passed**).
+- `api`: `npm run build` OK; `npm test` OK (**9 test files, 21 tests passed**).
 - `apps/web`: `npm run build` OK (Next.js 16.5.3, routes `/`, `/_not-found`, `/admin`).
-- `apps/mobile`: `flutter analyze` OK (`No issues found!`); `flutter test` OK (**4 tests passed**); `flutter build web` OK (**115.6s**).
+- `apps/mobile`: `flutter analyze` OK (`No issues found!`); `flutter test` OK (**4 tests passed**); `flutter build web` OK (**90.2s**).
 
 ## Quality Gate Evidence
 - `grep -rn "setState" lib/features`: `OK: no setState`
