@@ -1,0 +1,99 @@
+name: Maydan CI
+
+# T26 launch gate: every push/PR must build api + mobile + web and pass
+# the quality gate. No real secrets here — dummy values only, clearly
+# labelled. Real deploy secrets go in GitHub Secrets later, never in YAML.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+    env:
+      # Dummy values for prisma generate / build only. NOT real secrets.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/maydan_ci
+      JWT_SECRET: ci-only-dummy-secret-not-for-production
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+      - run: npm install --no-audit --no-fund
+      - run: npx prisma generate
+      - run: npm run build
+      - run: npm test --if-present
+
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build web
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+
+  quality-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No setState for app state
+        run: |
+          if grep -rn "setState" apps/mobile/lib/features; then
+            echo "FAIL: setState found in lib/features"; exit 1
+          fi
+          echo "OK: no setState"
+      - name: Only main.dart at lib root
+        run: |
+          files="$(find apps/mobile/lib -maxdepth 1 -name '*.dart')"
+          echo "$files"
+          [ "$files" = "apps/mobile/lib/main.dart" ] || { echo "FAIL: loose files in lib root"; exit 1; }
+          echo "OK: lib root clean"
+      - name: Presentation purity (no top-level const maps)
+        run: |
+          if grep -rn "^const _" apps/mobile/lib/features/*/presentation; then
+            echo "FAIL: business constants in presentation"; exit 1
+          fi
+          echo "OK: presentation pure"
+      - name: No env files or backups tracked
+        run: |
+          if git ls-files | grep -E "(^|/)(\.env(\.staging)?$|backups/)"; then
+            echo "FAIL: env/backup tracked"; exit 1
+          fi
+          echo "OK: env and backups not tracked"
