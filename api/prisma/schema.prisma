@@ -241,6 +241,8 @@ model Listing {
   description   String
   price         Decimal         @db.Decimal(10, 2)
   previousPrice Decimal?        @map("previous_price") @db.Decimal(10, 2)
+  duplicateOfId String?         @map("duplicate_of_id") @db.Uuid
+  duplicateReason String?       @map("duplicate_reason")
   priceUnit     String          @map("price_unit")
   currency      String          @default("JOD")
   status        ListingStatus   @default(pending_review)

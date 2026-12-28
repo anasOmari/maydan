@@ -9,6 +9,10 @@ import { createHash, randomUUID } from 'crypto';
 import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
+import {
+  DUPLICATE_REVIEW_MESSAGE_AR,
+  evaluateDuplicateListing,
+} from './duplicate.policy.js';
 import { evaluateListingPrice } from './suspicious-price.policy.js';
 
 const SECTIONS = ['tourism', 'farm', 'market'];
@@ -111,6 +115,25 @@ export class ListingsService {
       comparables.map((c) => Number(c.price)),
     );
 
+    // T41: duplicate flood guard — same seller, same section+category,
+    // active or pending_review original with normalized-equal title or
+    // near-identical description holds the new listing for admin review.
+    const duplicateCandidates = await this.prisma.listing.findMany({
+      where: {
+        sellerId,
+        section,
+        categoryId,
+        status: { in: [ListingStatus.active, ListingStatus.pending_review] },
+      },
+      select: { id: true, title: true, description: true },
+    });
+    const duplicateCheck = evaluateDuplicateListing(
+      title,
+      description,
+      duplicateCandidates,
+    );
+    const held = duplicateCheck.flagged || priceCheck.flagged;
+
     const created = await this.prisma.listing.create({
       data: {
         sellerId,
@@ -121,14 +144,24 @@ export class ListingsService {
         priceUnit: PRICE_UNITS[section],
         governorateId: governorate.id,
         categoryId,
-        status: priceCheck.nextStatus,
-        riskScore: priceCheck.riskScore,
+        status: held ? ListingStatus.pending_review : ListingStatus.active,
+        riskScore: Math.max(priceCheck.riskScore, duplicateCheck.riskScore),
+        duplicateOfId: duplicateCheck.matchedListingId,
+        duplicateReason: duplicateCheck.reason,
       },
     });
 
     return {
       ...created,
-      reviewMessage: priceCheck.reviewMessageAr,
+      reviewMessage: duplicateCheck.flagged
+        ? DUPLICATE_REVIEW_MESSAGE_AR
+        : priceCheck.reviewMessageAr,
+      duplicateCheck: {
+        flagged: duplicateCheck.flagged,
+        matchedListingId: duplicateCheck.matchedListingId,
+        reason: duplicateCheck.reason,
+        descriptionSimilarity: duplicateCheck.descriptionSimilarity,
+      },
       priceCheck: {
         flagged: priceCheck.flagged,
         comparablesCount: priceCheck.comparablesCount,

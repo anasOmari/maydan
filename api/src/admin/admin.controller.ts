@@ -39,6 +39,24 @@ export class AdminController {
     );
   }
 
+  @Get('listings/duplicates')
+  duplicateListings(@Req() req: any) {
+    return this.admin.duplicateListings(req.user.sub);
+  }
+
+  @Post('listings/:id/duplicate/resolve')
+  resolveDuplicateListing(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() body: { decision: string },
+  ) {
+    return this.admin.resolveDuplicateListing(
+      req.user.sub,
+      id,
+      body?.decision,
+    );
+  }
+
   @Get('reports/open')
   openReports(@Req() req: any) {
     return this.admin.openReports(req.user.sub);

@@ -2,10 +2,13 @@
 import { useEffect, useState } from 'react';
 import {
   bookingStatusLabel,
+  duplicateReasonLabel,
   disputeDecisionLabel,
   listingStatusLabel,
   userBanStatusLabel,
   type DisputeDecision,
+  type DuplicateListing,
+  type ResolveDuplicateResponse,
   type FlaggedUser,
   type OpenDispute,
   type OpenReport,
@@ -25,6 +28,7 @@ export default function AdminPage() {
   const [disputes, setDisputes] = useState<OpenDispute[]>([]);
   const [users, setUsers] = useState<FlaggedUser[]>([]);
   const [suspicious, setSuspicious] = useState<SuspiciousPriceListing[]>([]);
+  const [duplicates, setDuplicates] = useState<DuplicateListing[]>([]);
   const [banReasons, setBanReasons] = useState<Record<string, string>>({});
   const [token, setToken] = useState('');
   const [loading, setLoading] = useState(false);
@@ -37,13 +41,14 @@ export default function AdminPage() {
     setError('');
     try {
       const headers = { Authorization: `Bearer ${t}` };
-      const [listingsRes, reportsRes, disputesRes, usersRes, suspiciousRes] =
+      const [listingsRes, reportsRes, disputesRes, usersRes, suspiciousRes, duplicatesRes] =
         await Promise.all([
           fetch(`${API}/admin/listings/pending`, { headers }),
           fetch(`${API}/admin/reports/open`, { headers }),
           fetch(`${API}/admin/disputes/open`, { headers }),
           fetch(`${API}/admin/users/flagged`, { headers }),
           fetch(`${API}/admin/listings/suspicious-price`, { headers }),
+          fetch(`${API}/admin/listings/duplicates`, { headers }),
         ]);
       if (!listingsRes.ok) {
         setError(`خطأ تحميل الإعلانات (${listingsRes.status})`);
@@ -69,7 +74,12 @@ export default function AdminPage() {
       setReports(await reportsRes.json());
       setDisputes(await disputesRes.json());
       setUsers(await usersRes.json());
+      if (!duplicatesRes.ok) {
+        setError(`خطأ تحميل الإعلانات المكررة (${duplicatesRes.status})`);
+        return;
+      }
       setSuspicious(await suspiciousRes.json());
+      setDuplicates(await duplicatesRes.json());
     } catch {
       setError('تعذر الاتصال بالخادم');
     } finally {
@@ -196,6 +206,34 @@ export default function AdminPage() {
     await loadAll(token);
   }
 
+  async function resolveDuplicate(
+    listingId: string,
+    decision: 'approve' | 'reject',
+  ) {
+    setError('');
+    setNotice('');
+    const r = await fetch(
+      `${API}/admin/listings/${listingId}/duplicate/resolve`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ decision }),
+      },
+    );
+    if (!r.ok) {
+      setError(`تعذر حسم مراجعة التكرار (${r.status})`);
+      return;
+    }
+    const result: ResolveDuplicateResponse = await r.json();
+    setNotice(
+      `تم حسم الإعلان المكرر (${result.decision}) — الحالة: ${listingStatusLabel(result.status)} — سبب التطابق: ${duplicateReasonLabel(result.matchReason)}`,
+    );
+    await loadAll(token);
+  }
+
   useEffect(() => {
     const t = localStorage.getItem('adminToken') ?? '';
     setToken(t);
@@ -256,6 +294,45 @@ export default function AdminPage() {
               </button>
               <button
                 onClick={() => resolveSuspicious(s.id, 'reject')}
+                style={{ minHeight: 40, padding: '6px 14px' }}
+              >
+                رفض الإعلان
+              </button>
+            </div>
+          </div>
+        ))}
+      </section>
+
+      <section style={{ marginTop: 32 }}>
+        <h2>طابور الإعلانات المكررة ({duplicates.length})</h2>
+        {!loading && duplicates.length === 0 && !error && (
+          <p>لا توجد إعلانات موقوفة بسبب التكرار حاليًا.</p>
+        )}
+        {duplicates.map((d) => (
+          <div
+            key={d.id}
+            style={{ border: '1px solid #ddd', padding: 12, marginTop: 8 }}
+          >
+            <div>
+              <b>{d.title}</b> ({d.section}) — {d.price} {d.currency} — سبب
+              التطابق: <b>{duplicateReasonLabel(d.matchReason)}</b> — الحالة:{' '}
+              {listingStatusLabel(d.status)}
+            </div>
+            {d.original && (
+              <div style={{ marginTop: 6 }}>
+                الإعلان الأصلي: <b>{d.original.title}</b> — {d.original.price}{' '}
+                {d.currency} — الحالة: {listingStatusLabel(d.original.status)}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+              <button
+                onClick={() => resolveDuplicate(d.id, 'approve')}
+                style={{ minHeight: 40, padding: '6px 14px' }}
+              >
+                اعتماد الإعلان
+              </button>
+              <button
+                onClick={() => resolveDuplicate(d.id, 'reject')}
                 style={{ minHeight: 40, padding: '6px 14px' }}
               >
                 رفض الإعلان

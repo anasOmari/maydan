@@ -607,4 +607,100 @@ export class AdminService {
       ratio: evalResult.ratio,
     };
   }
+
+  async duplicateListings(adminId: string) {
+    await this.requireAdmin(adminId);
+    const held = await this.prisma.listing.findMany({
+      where: {
+        status: ListingStatus.pending_review,
+        duplicateOfId: { not: null },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    const results = [];
+    for (const listing of held) {
+      const original = listing.duplicateOfId
+        ? await this.prisma.listing.findUnique({
+            where: { id: listing.duplicateOfId },
+          })
+        : null;
+      results.push({
+        id: listing.id,
+        title: listing.title,
+        description: listing.description,
+        section: listing.section,
+        categoryId: listing.categoryId,
+        price: Number(listing.price),
+        currency: listing.currency,
+        status: listing.status,
+        matchReason: listing.duplicateReason,
+        original: original
+          ? {
+              id: original.id,
+              title: original.title,
+              description: original.description,
+              price: Number(original.price),
+              status: original.status,
+            }
+          : null,
+      });
+    }
+    return results;
+  }
+
+  async resolveDuplicateListing(
+    adminId: string,
+    listingId: string,
+    decision: string,
+  ) {
+    await this.requireAdmin(adminId);
+    if (decision !== 'approve' && decision !== 'reject') {
+      throw new BadRequestException('Decision must be approve or reject');
+    }
+    const listing = await this.prisma.listing.findUnique({
+      where: { id: listingId },
+    });
+    if (!listing) throw new NotFoundException('Listing not found');
+    if (
+      listing.status !== ListingStatus.pending_review ||
+      !listing.duplicateOfId
+    ) {
+      throw new BadRequestException(
+        'Listing is not held for duplicate review',
+      );
+    }
+    const nextStatus =
+      decision === 'approve' ? ListingStatus.active : ListingStatus.rejected;
+    await this.prisma.listing.update({
+      where: { id: listing.id },
+      data: {
+        status: nextStatus,
+        riskScore: 0,
+        duplicateOfId: null,
+        duplicateReason: null,
+      },
+    });
+    await this.prisma.adminAuditLog.create({
+      data: {
+        adminId,
+        action: `listing.duplicate.${decision}`,
+        entity: 'listing',
+        entityId: listing.id,
+        details: {
+          decision,
+          matchedListingId: listing.duplicateOfId,
+          matchReason: listing.duplicateReason,
+          title: listing.title,
+          decidedAt: new Date().toISOString(),
+        },
+      },
+    });
+    return {
+      listingId: listing.id,
+      decision,
+      status: nextStatus,
+      matchedListingId: listing.duplicateOfId,
+      matchReason: listing.duplicateReason,
+    };
+  }
 }

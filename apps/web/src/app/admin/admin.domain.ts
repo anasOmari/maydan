@@ -151,3 +151,39 @@ export function disputeDecisionLabel(decision: DisputeDecision): string {
 export function userBanStatusLabel(status: UserBanStatus): string {
   return USER_BAN_STATUS_LABELS[status];
 }
+
+export type DuplicateListing = {
+  id: string;
+  title: string;
+  description: string;
+  section: string;
+  price: number;
+  currency: string;
+  status: string;
+  matchReason: string | null;
+  original: {
+    id: string;
+    title: string;
+    description: string;
+    price: number;
+    status: string;
+  } | null;
+};
+
+export type ResolveDuplicateResponse = {
+  listingId: string;
+  decision: 'approve' | 'reject';
+  status: string;
+  matchedListingId: string | null;
+  matchReason: string | null;
+};
+
+const DUPLICATE_REASON_LABELS: Record<string, string> = {
+  same_title: 'نفس العنوان',
+  near_identical_description: 'وصف شبه مطابق',
+};
+
+export function duplicateReasonLabel(reason: string | null | undefined): string {
+  if (!reason) return 'غير محدد';
+  return DUPLICATE_REASON_LABELS[reason] ?? reason;
+}
