@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../notifications/application/push_token_providers.dart';
 import '../data/auth_repository.dart';
 
 final authRepositoryProvider = Provider<AuthRepository>(
@@ -73,6 +74,7 @@ class AuthNotifier extends Notifier<AuthState> {
         loggedIn: true,
         phone: '${me['phone'] ?? phone}',
       );
+      await ref.read(pushTokenProvider.notifier).registerFromEnvironment();
       return null;
     } catch (e) {
       state = state.copyWith(busy: false);

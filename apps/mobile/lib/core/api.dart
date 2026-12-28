@@ -208,4 +208,16 @@ class Api {
     );
     return _decode(res, 'Cancel booking');
   }
+
+  static Future<Map<String, dynamic>> registerPushToken({
+    required String token,
+    required String platform,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/notifications/push-token'),
+      headers: _headers,
+      body: jsonEncode({'token': token, 'platform': platform}),
+    );
+    return _decode(res, 'Register push token');
+  }
 }

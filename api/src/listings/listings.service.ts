@@ -6,9 +6,8 @@ import {
 } from '@nestjs/common';
 import { ListingStatus, Section } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
-import { mkdirSync, writeFileSync } from 'fs';
-import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { StorageService } from '../storage/storage.service.js';
 
 const SECTIONS = ['tourism', 'farm', 'market'];
 const PRICE_UNITS: Record<string, string> = {
@@ -38,7 +37,10 @@ export interface UploadedImageFile {
 
 @Injectable()
 export class ListingsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private storage: StorageService,
+  ) {}
 
   governorates() {
     return this.prisma.governorate.findMany({ orderBy: { nameAr: 'asc' } });
@@ -159,9 +161,17 @@ export class ListingsService {
       .digest('hex')
       .slice(0, 16);
     const filename = `${randomUUID()}.${ext}`;
-    const dir = join(process.cwd(), 'uploads', 'listings');
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, filename), file.buffer);
+    const contentType =
+      ext === 'jpg'
+        ? 'image/jpeg'
+        : ext === 'png'
+          ? 'image/png'
+          : 'image/webp';
+    const stored = await this.storage.uploadListingImage({
+      buffer: file.buffer,
+      filename,
+      contentType,
+    });
 
     const existingCount = await this.prisma.listingImage.count({
       where: { listingId },
@@ -169,7 +179,7 @@ export class ListingsService {
     return this.prisma.listingImage.create({
       data: {
         listingId,
-        url: `/uploads/listings/${filename}`,
+        url: stored.url,
         phash,
         ocrText: ocrText?.trim() || null,
         sort: existingCount,
