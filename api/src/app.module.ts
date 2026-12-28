@@ -5,6 +5,7 @@ import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { BookingsModule } from './bookings/bookings.module.js';
 import { ChatModule } from './chat/chat.module.js';
+import { KycModule } from './kyc/kyc.module.js';
 import { ListingsModule } from './listings/listings.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
@@ -26,6 +27,7 @@ import { UsersModule } from './users/users.module.js';
     ChatModule,
     NotificationsModule,
     TrustModule,
+    KycModule,
   ],
   controllers: [AppController],
   providers: [AppService],

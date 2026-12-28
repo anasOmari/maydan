@@ -140,4 +140,21 @@ class Api {
     final data = jsonDecode(res.body);
     return data is List ? data : (data['items'] ?? []);
   }
+
+  static Future<Map<String, dynamic>> kycMe() async {
+    final res = await http.get(Uri.parse('$baseUrl/kyc/me'), headers: _headers);
+    return _decode(res, 'KYC me');
+  }
+
+  static Future<Map<String, dynamic>> submitKycDocument({
+    required String docType,
+    required String fileUrl,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/kyc/documents'),
+      headers: _headers,
+      body: jsonEncode({'docType': docType, 'fileUrl': fileUrl}),
+    );
+    return _decode(res, 'Submit KYC document');
+  }
 }
