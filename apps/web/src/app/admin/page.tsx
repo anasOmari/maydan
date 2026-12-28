@@ -12,6 +12,8 @@ import {
   type PendingListing,
   type ResolveDisputeResponse,
   type ResolveReportResponse,
+  type ResolveSuspiciousPriceResponse,
+  type SuspiciousPriceListing,
   type UserBanResponse,
 } from './admin.domain';
 
@@ -22,6 +24,7 @@ export default function AdminPage() {
   const [reports, setReports] = useState<OpenReport[]>([]);
   const [disputes, setDisputes] = useState<OpenDispute[]>([]);
   const [users, setUsers] = useState<FlaggedUser[]>([]);
+  const [suspicious, setSuspicious] = useState<SuspiciousPriceListing[]>([]);
   const [banReasons, setBanReasons] = useState<Record<string, string>>({});
   const [token, setToken] = useState('');
   const [loading, setLoading] = useState(false);
@@ -34,12 +37,14 @@ export default function AdminPage() {
     setError('');
     try {
       const headers = { Authorization: `Bearer ${t}` };
-      const [listingsRes, reportsRes, disputesRes, usersRes] = await Promise.all([
-        fetch(`${API}/admin/listings/pending`, { headers }),
-        fetch(`${API}/admin/reports/open`, { headers }),
-        fetch(`${API}/admin/disputes/open`, { headers }),
-        fetch(`${API}/admin/users/flagged`, { headers }),
-      ]);
+      const [listingsRes, reportsRes, disputesRes, usersRes, suspiciousRes] =
+        await Promise.all([
+          fetch(`${API}/admin/listings/pending`, { headers }),
+          fetch(`${API}/admin/reports/open`, { headers }),
+          fetch(`${API}/admin/disputes/open`, { headers }),
+          fetch(`${API}/admin/users/flagged`, { headers }),
+          fetch(`${API}/admin/listings/suspicious-price`, { headers }),
+        ]);
       if (!listingsRes.ok) {
         setError(`خطأ تحميل الإعلانات (${listingsRes.status})`);
         return;
@@ -56,10 +61,15 @@ export default function AdminPage() {
         setError(`خطأ تحميل المستخدمين (${usersRes.status})`);
         return;
       }
+      if (!suspiciousRes.ok) {
+        setError(`خطأ تحميل الأسعار المشبوهة (${suspiciousRes.status})`);
+        return;
+      }
       setItems(await listingsRes.json());
       setReports(await reportsRes.json());
       setDisputes(await disputesRes.json());
       setUsers(await usersRes.json());
+      setSuspicious(await suspiciousRes.json());
     } catch {
       setError('تعذر الاتصال بالخادم');
     } finally {
@@ -158,6 +168,34 @@ export default function AdminPage() {
     await loadAll(token);
   }
 
+  async function resolveSuspicious(
+    listingId: string,
+    decision: 'approve' | 'reject',
+  ) {
+    setError('');
+    setNotice('');
+    const r = await fetch(
+      `${API}/admin/listings/${listingId}/suspicious-price/resolve`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ decision }),
+      },
+    );
+    if (!r.ok) {
+      setError(`تعذر حسم مراجعة السعر (${r.status})`);
+      return;
+    }
+    const result: ResolveSuspiciousPriceResponse = await r.json();
+    setNotice(
+      `تم حسم السعر المشبوه (${result.decision}) — الحالة: ${listingStatusLabel(result.status)} — السعر: ${result.price} — الوسيط: ${result.median ?? '-'} — النسبة: ${result.ratio ?? '-'}`,
+    );
+    await loadAll(token);
+  }
+
   useEffect(() => {
     const t = localStorage.getItem('adminToken') ?? '';
     setToken(t);
@@ -191,6 +229,42 @@ export default function AdminPage() {
       )}
 
       <section style={{ marginTop: 24 }}>
+        <h2>طابور الأسعار المشبوهة ({suspicious.length})</h2>
+        {!loading && suspicious.length === 0 && !error && (
+          <p>لا توجد إعلانات موقوفة بسبب سعر مشبوه حاليًا.</p>
+        )}
+        {suspicious.map((s) => (
+          <div
+            key={s.id}
+            style={{ border: '1px solid #ddd', padding: 12, marginTop: 8 }}
+          >
+            <div>
+              <b>{s.title}</b> ({s.section}) — السعر:{' '}
+              <b>
+                {s.price} {s.currency}
+              </b>{' '}
+              — وسيط القسم: <b>{s.median ?? '-'}</b> — النسبة:{' '}
+              <b>{s.ratio ?? '-'}</b> — الحالة: {listingStatusLabel(s.status)}
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+              <button
+                onClick={() => resolveSuspicious(s.id, 'approve')}
+                style={{ minHeight: 40, padding: '6px 14px' }}
+              >
+                اعتماد الإعلان
+              </button>
+              <button
+                onClick={() => resolveSuspicious(s.id, 'reject')}
+                style={{ minHeight: 40, padding: '6px 14px' }}
+              >
+                رفض الإعلان
+              </button>
+            </div>
+          </div>
+        ))}
+      </section>
+
+      <section style={{ marginTop: 32 }}>
         <h2>النزاعات المفتوحة ({disputes.length})</h2>
         {!loading && disputes.length === 0 && !error && (
           <p>لا توجد نزاعات مفتوحة حاليًا.</p>

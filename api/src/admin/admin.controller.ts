@@ -21,6 +21,24 @@ export class AdminController {
     return this.admin.setListingStatus(req.user.sub, id, body.status);
   }
 
+  @Get('listings/suspicious-price')
+  suspiciousPriceListings(@Req() req: any) {
+    return this.admin.suspiciousPriceListings(req.user.sub);
+  }
+
+  @Post('listings/:id/suspicious-price/resolve')
+  resolveSuspiciousPriceListing(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() body: { decision: string },
+  ) {
+    return this.admin.resolveSuspiciousPriceListing(
+      req.user.sub,
+      id,
+      body?.decision,
+    );
+  }
+
   @Get('reports/open')
   openReports(@Req() req: any) {
     return this.admin.openReports(req.user.sub);

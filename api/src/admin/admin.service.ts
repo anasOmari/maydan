@@ -9,6 +9,10 @@ import {
   isValidDisputeDecision,
   resolveDisputeSettlement,
 } from '../bookings/dispute.policy.js';
+import {
+  evaluateListingPrice,
+  SUSPICIOUS_PRICE_RISK_SCORE,
+} from '../listings/suspicious-price.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   AUTO_SUSPEND_CONFIRMED_REPORTS_THRESHOLD,
@@ -474,6 +478,123 @@ export class AdminService {
       isActive: true,
       banStatus: userBanStatusFromActive(true),
       reason: cleanReason,
+    };
+  }
+
+  async suspiciousPriceListings(adminId: string) {
+    await this.requireAdmin(adminId);
+    const held = await this.prisma.listing.findMany({
+      where: {
+        status: ListingStatus.pending_review,
+        riskScore: { gte: SUSPICIOUS_PRICE_RISK_SCORE },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const results = [];
+    for (const listing of held) {
+      const comparables = await this.prisma.listing.findMany({
+        where: {
+          section: listing.section,
+          categoryId: listing.categoryId,
+          status: ListingStatus.active,
+          seller: { isActive: true },
+        },
+        select: { price: true },
+      });
+      const evalResult = evaluateListingPrice(
+        Number(listing.price),
+        comparables.map((c) => Number(c.price)),
+      );
+      results.push({
+        id: listing.id,
+        title: listing.title,
+        section: listing.section,
+        categoryId: listing.categoryId,
+        price: Number(listing.price),
+        currency: listing.currency,
+        status: listing.status,
+        median: evalResult.median,
+        threshold: evalResult.threshold,
+        ratio: evalResult.ratio,
+        comparablesCount: evalResult.comparablesCount,
+      });
+    }
+    return results;
+  }
+
+  async resolveSuspiciousPriceListing(
+    adminId: string,
+    listingId: string,
+    decision: string,
+  ) {
+    await this.requireAdmin(adminId);
+    if (decision !== 'approve' && decision !== 'reject') {
+      throw new BadRequestException('Decision must be approve or reject');
+    }
+
+    const listing = await this.prisma.listing.findUnique({
+      where: { id: listingId },
+    });
+    if (!listing) {
+      throw new NotFoundException('Listing not found');
+    }
+    if (
+      listing.status !== ListingStatus.pending_review ||
+      listing.riskScore < SUSPICIOUS_PRICE_RISK_SCORE
+    ) {
+      throw new BadRequestException(
+        'Listing is not held for suspicious price review',
+      );
+    }
+
+    const comparables = await this.prisma.listing.findMany({
+      where: {
+        section: listing.section,
+        categoryId: listing.categoryId,
+        status: ListingStatus.active,
+        seller: { isActive: true },
+      },
+      select: { price: true },
+    });
+    const evalResult = evaluateListingPrice(
+      Number(listing.price),
+      comparables.map((c) => Number(c.price)),
+    );
+
+    const nextStatus =
+      decision === 'approve' ? ListingStatus.active : ListingStatus.rejected;
+
+    await this.prisma.listing.update({
+      where: { id: listing.id },
+      data: { status: nextStatus, riskScore: 0 },
+    });
+
+    await this.prisma.adminAuditLog.create({
+      data: {
+        adminId,
+        action: `listing.suspicious_price.${decision}`,
+        entity: 'listing',
+        entityId: listing.id,
+        details: {
+          decision,
+          price: Number(listing.price),
+          median: evalResult.median,
+          threshold: evalResult.threshold,
+          ratio: evalResult.ratio,
+          decidedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    return {
+      listingId: listing.id,
+      decision,
+      status: nextStatus,
+      price: Number(listing.price),
+      median: evalResult.median,
+      threshold: evalResult.threshold,
+      ratio: evalResult.ratio,
     };
   }
 }

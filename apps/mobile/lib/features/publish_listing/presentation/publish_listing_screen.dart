@@ -48,10 +48,10 @@ class _PublishListingScreenState extends ConsumerState<PublishListingScreen> {
     await showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('وصل إعلانك للمراجعة'),
+        title: const Text('حالة الإعلان'),
         content: Text('الحالة: ${s.createdStatus}\n'
             'رقم الإعلان: ${s.createdId}\n'
-            'لن يظهر بالتصفح إلا بعد اعتماد الأدمن، حماية من الإعلانات الاحتيالية.'),
+            '${s.createdMessage ?? ''}'),
         actions: [
           TextButton(
             onPressed: () {
@@ -182,11 +182,9 @@ class _PublishListingScreenState extends ConsumerState<PublishListingScreen> {
           const SizedBox(height: 24),
           FilledButton.icon(
             icon: const Icon(Icons.publish),
-            label: Text(form.submitting ? 'جاري الإرسال...' : 'أرسل للمراجعة'),
+            label: Text(form.submitting ? 'جاري الإرسال...' : 'نشر الإعلان'),
             onPressed: form.submitting ? null : _submit,
           ),
-          const SizedBox(height: 8),
-          const Text('الإعلان يدخل pending_review وما بيظهر إلا بعد اعتماد الأدمن.'),
         ],
       ),
     );

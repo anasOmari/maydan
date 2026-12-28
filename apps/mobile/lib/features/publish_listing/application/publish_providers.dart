@@ -20,6 +20,7 @@ class PublishFormState {
   final String? error;
   final String? createdId;
   final String? createdStatus;
+  final String? createdMessage;
 
   const PublishFormState({
     this.section = 'farm',
@@ -30,6 +31,7 @@ class PublishFormState {
     this.error,
     this.createdId,
     this.createdStatus,
+    this.createdMessage,
   });
 
   PublishFormState copyWith({
@@ -41,6 +43,7 @@ class PublishFormState {
     String? error,
     String? createdId,
     String? createdStatus,
+    String? createdMessage,
     bool clearError = false,
     bool clearImage = false,
   }) {
@@ -53,6 +56,7 @@ class PublishFormState {
       error: clearError ? null : (error ?? this.error),
       createdId: createdId ?? this.createdId,
       createdStatus: createdStatus ?? this.createdStatus,
+      createdMessage: createdMessage ?? this.createdMessage,
     );
   }
 }
@@ -116,6 +120,7 @@ class PublishFormNotifier extends Notifier<PublishFormState> {
         submitting: false,
         createdId: createdId,
         createdStatus: '${created['status'] ?? 'pending_review'}',
+        createdMessage: created['reviewMessage']?.toString(),
         clearImage: true,
       );
       return true;

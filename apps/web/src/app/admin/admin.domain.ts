@@ -79,6 +79,30 @@ export type UserBanResponse = {
   reason: string;
 };
 
+export type SuspiciousPriceListing = {
+  id: string;
+  title: string;
+  section: string;
+  categoryId: string;
+  price: number;
+  currency: string;
+  status: string;
+  median: number | null;
+  threshold: number | null;
+  ratio: number | null;
+  comparablesCount: number;
+};
+
+export type ResolveSuspiciousPriceResponse = {
+  listingId: string;
+  decision: 'approve' | 'reject';
+  status: string;
+  price: number;
+  median: number | null;
+  threshold: number | null;
+  ratio: number | null;
+};
+
 const LISTING_STATUS_LABELS: Record<string, string> = {
   active: 'نشط',
   pending_review: 'بانتظار المراجعة',

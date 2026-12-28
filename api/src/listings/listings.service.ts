@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'crypto';
 import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
+import { evaluateListingPrice } from './suspicious-price.policy.js';
 
 const SECTIONS = ['tourism', 'farm', 'market'];
 const PRICE_UNITS: Record<string, string> = {
@@ -96,7 +97,21 @@ export class ListingsService {
       categoryId = category.id;
     }
 
-    return this.prisma.listing.create({
+    const comparables = await this.prisma.listing.findMany({
+      where: {
+        section,
+        categoryId,
+        status: ListingStatus.active,
+        seller: { isActive: true },
+      },
+      select: { price: true },
+    });
+    const priceCheck = evaluateListingPrice(
+      price,
+      comparables.map((c) => Number(c.price)),
+    );
+
+    const created = await this.prisma.listing.create({
       data: {
         sellerId,
         section,
@@ -106,9 +121,22 @@ export class ListingsService {
         priceUnit: PRICE_UNITS[section],
         governorateId: governorate.id,
         categoryId,
-        status: ListingStatus.pending_review,
+        status: priceCheck.nextStatus,
+        riskScore: priceCheck.riskScore,
       },
     });
+
+    return {
+      ...created,
+      reviewMessage: priceCheck.reviewMessageAr,
+      priceCheck: {
+        flagged: priceCheck.flagged,
+        comparablesCount: priceCheck.comparablesCount,
+        median: priceCheck.median,
+        threshold: priceCheck.threshold,
+        ratio: priceCheck.ratio,
+      },
+    };
   }
 
   async uploadImage(

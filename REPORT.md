@@ -1,35 +1,31 @@
-DONE taskId=T38
-Result: Admin user ban & reinstate flow implemented cleanly on existing Prisma models (`User.isActive`, `Listing.status`, `AdminAuditLog`) with zero duplicate models: `GET /admin/users/flagged`, `POST /admin/users/:id/ban`, `POST /admin/users/:id/reinstate`, pure domain constants (`user-ban.policy.ts`), 403 blocking on OTP login + listing/booking creation with old tokens, browse filtering via `seller: { isActive: true }` without mutating listing status, idempotency, self-ban prevention, strict 401/403 authz, Admin Web `/admin` flagged users section, and clean Arabic backend ban message surfaced at Flutter login. All builds, tests, security audit, and quality gate checks passed. No live deployment or real payment claimed.
+DONE taskId=T39
+Result: Suspiciously cheap listing hold & admin review queue implemented cleanly on existing Prisma models (`Listing.status = pending_review`, `Listing.riskScore`, `AdminAuditLog`) with zero duplicate models: single domain policy (`suspicious-price.policy.ts`, `minComparables = 3`, `ratioThreshold = 40%`), automatic hold when `price < 40%` of section+category median (skipping hold when `< 3` comparables so first legitimate listings in new sections are never blocked), `GET /admin/listings/suspicious-price` + `POST /admin/listings/:id/suspicious-price/resolve` (`approve`/`reject`) with audit logging (price, median, ratio), idempotency, strict 401/403 authz, Admin Web `/admin` suspicious-price queue, and Flutter backend status/message display. All builds, tests, security audit, and quality gate checks passed. No live deployment or real payment claimed.
 
 ## Step 1: Audit of Existing Schema & Code
 - **Already existed in `api/prisma/schema.prisma` (reused with zero schema duplication):**
-  - `User.isActive` (`Boolean @default(true)`) — reused for ban (`false`) / active (`true`).
-  - `ListingsService.browse` previously filtered only `status: ListingStatus.active`; updated to `{ status: ListingStatus.active, seller: { isActive: true } }` so banning hides a user's listings without deleting or mutating their original `status`, and reinstatement restores them while keeping moderation-suspended (`shadow_hold`) listings hidden.
-  - `AdminAuditLog` (`entity: "user"`, `action: "user.ban" | "user.reinstate"`).
-- **Implemented in T38:**
-  - `api/src/admin/user-ban.policy.ts`: single domain constants (`USER_BAN_STATUS`, `USER_BAN_ACTIONS`, `BANNED_USER_MESSAGE_AR`).
-  - `AuthService` (`requestOtp` & `verifyOtp`), `ListingsService.create`, and `BookingsService.create`: reject banned users (`!user.isActive`) with **403 Forbidden** and the clean Arabic message (even with an old valid token).
-  - `AdminController` / `AdminService`: `GET /admin/users/flagged`, `POST /admin/users/:id/ban`, `POST /admin/users/:id/reinstate` (403 non-admin, 401 unauthenticated, self-ban rejected, idempotent).
-  - Admin Web `/admin` (`admin.domain.ts` + `page.tsx`): flagged/banned users queue with ban/reinstate actions and backend status/result display in Arabic RTL.
-  - Flutter (`api.dart` + `auth_providers.dart`): extracts clean backend `message` so `LoginScreen` displays the exact Arabic ban message from the backend with zero status logic in presentation.
+  - `Listing`: `section`, `categoryId`, `price`, `status` (`pending_review`, `active`, `rejected`, `shadow_hold`), `riskScore` (`Int @default(0)`).
+  - `ListingsService.browse()`: sorts lowest-price-first (`orderBy: { price: 'asc' }`) and shows only `{ status: active, seller: { isActive: true } }`.
+  - `AdminAuditLog`: records admin decisions with `details` JSON.
+- **Gaps fixed:**
+  - `ListingsService.create` previously had no price anomaly check against active section+category comparables.
+  - Added single domain policy (`api/src/listings/suspicious-price.policy.ts`): holds listings priced below `40%` of the active median when at least `3` active comparables exist (`status: pending_review`, `riskScore: 80`); with fewer than `3` comparables, does NOT hold so early legitimate listings in a new section are not blocked.
+  - Added `GET /admin/listings/suspicious-price` and `POST /admin/listings/:id/suspicious-price/resolve` (`approve`/`reject`, idempotent, 401/403, audit log with `price`, `median`, `threshold`, `ratio`).
+  - Added `طابور الأسعار المشبوهة` in `apps/web/src/app/admin/page.tsx` (`admin.domain.ts`) and backend `reviewMessage` display in Flutter `PublishListingScreen` (`publish_providers.dart`).
 
-## Step 4: Verified Real Numbers & Security Tests (`api/src/admin/user-ban.spec.ts`)
-- Provider with **2 active listings** (`l-1`, `l-2`) + **1 moderation-suspended listing** (`l-3`, `shadow_hold`):
-  - Before ban: `browse()` returns **2**.
-  - Admin self-ban: rejected (`BadRequestException`).
-  - Non-admin ban/reinstate: rejected (**403 Forbidden**).
-  - After admin bans provider: `browse()` returns **0**; both `l-1` and `l-2` remain in DB with `status === "active"`.
-  - Repeat ban: rejected (`BadRequestException`), `AdminAuditLog` has **exactly 1** `user.ban` entry.
-  - Banned OTP login (`requestOtp` & `verifyOtp`): rejected **403** with `تم حظر هذا الحساب لمخالفة سياسات المنصة.`.
-  - Banned listing creation & booking creation (with old token): rejected **403**.
-  - After admin reinstates provider: OTP login succeeds, `browse()` returns **2** (`l-1`, `l-2`), and moderation-suspended `l-3` stays **hidden**.
-  - Repeat reinstate: rejected (`BadRequestException`), `AdminAuditLog` has **exactly 1** `user.reinstate` entry.
-  - **401 Unauthorized** verified via `supertest` without token on all 3 admin user endpoints.
+## Step 4: Verified Real Numbers & Security Tests (`api/src/listings/suspicious-price.spec.ts`)
+- 3 approved active listings in `farm` + `cat-farm` priced **100, 110, 120** → **median = 110**, **40% threshold = 44**:
+  - New listing at **30** (`< 44`): held in `pending_review`, `flagged = true`, `browse()` stays **3**, lowest price stays **100** (does NOT top comparison).
+  - New listing at **90** (`>= 44`): passes as `active`, `flagged = false`, `browse()` becomes **4**.
+  - Admin approves held **30** listing: becomes `active`, `browse()` becomes **5**, and **30** legitimately tops lowest-first comparison.
+  - New listing at **20**: held in `pending_review`; admin rejects → `rejected`, stays hidden, `browse()` stays **5**.
+  - Repeat approve/reject on either listing: rejected (`BadRequestException`), **exactly 1** audit entry per listing in `AdminAuditLog` (containing `price`, `median`, `ratio`).
+  - Cheap listing (**5**) in `market` with only **2** active comparables (`< 3`): NOT held (`status = active`, `flagged = false`).
+  - **403 Forbidden** verified for non-admin; **401 Unauthorized** verified via `supertest` without token on both endpoints.
 
 ## Build & Test Evidence
-- `api`: `npm run build` OK; `npm test` OK (**9 test files, 21 tests passed**).
+- `api`: `npm run build` OK; `npm test` OK (**10 test files, 23 tests passed**).
 - `apps/web`: `npm run build` OK (Next.js 16.5.3, routes `/`, `/_not-found`, `/admin`).
-- `apps/mobile`: `flutter analyze` OK (`No issues found!`); `flutter test` OK (**4 tests passed**); `flutter build web` OK (**90.2s**).
+- `apps/mobile`: `flutter analyze` OK (`No issues found!`); `flutter test` OK (**4 tests passed**); `flutter build web` OK (**50.4s**).
 
 ## Quality Gate Evidence
 - `grep -rn "setState" lib/features`: `OK: no setState`
