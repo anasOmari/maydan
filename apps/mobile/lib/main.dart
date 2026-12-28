@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'core/api.dart';
 import 'features/listing_details.dart';
+import 'features/login_screen.dart';
 
 void main() => runApp(const MaydanApp());
 
@@ -43,10 +44,54 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Future<void> openLogin() async {
+    if (Api.token != null && Api.token!.isNotEmpty) {
+      final me = await Api.me().catchError((_) => <String, dynamic>{});
+      if (!mounted) return;
+      await showDialog(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('حسابي'),
+          content: Text('الهاتف: ${me['phone'] ?? Api.phone ?? ''}\n'
+              'الأدوار: ${me['roles'] ?? ''}'),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Api.logout();
+                Navigator.pop(context);
+                setState(() {});
+              },
+              child: const Text('تسجيل خروج'),
+            ),
+            TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('إغلاق')),
+          ],
+        ),
+      );
+      return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+    );
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
+    final loggedIn = Api.token != null && Api.token!.isNotEmpty;
     return Scaffold(
-      appBar: AppBar(title: const Text('ميدان — خدمات الأردن')),
+      appBar: AppBar(
+        title: const Text('ميدان — خدمات الأردن'),
+        actions: [
+          IconButton(
+            icon: Icon(loggedIn ? Icons.account_circle : Icons.login),
+            tooltip: loggedIn ? 'حسابي' : 'تسجيل الدخول',
+            onPressed: openLogin,
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
+import 'login_screen.dart';
 
 class BookingScreen extends StatefulWidget {
   final Map listing;
@@ -15,7 +16,6 @@ class _BookingScreenState extends State<BookingScreen> {
   int guests = 1;
   int quantity = 1;
   bool busy = false;
-  final tokenCtrl = TextEditingController(text: Api.token ?? '');
 
   int get nights => end.difference(start).inDays.clamp(1, 365);
   num get price => num.tryParse('${widget.listing['price']}') ?? 0;
@@ -44,11 +44,14 @@ class _BookingScreenState extends State<BookingScreen> {
   }
 
   Future<void> submit() async {
-    Api.token = tokenCtrl.text.trim();
     if (Api.token == null || Api.token!.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('الصق accessToken أولًا (تسجيل الدخول بالمهمة الجاية)')));
-      return;
+      final ok = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+      );
+      if (!mounted) return;
+      setState(() {});
+      if (ok != true || Api.token == null || Api.token!.isEmpty) return;
     }
     setState(() => busy = true);
     try {
@@ -104,6 +107,7 @@ class _BookingScreenState extends State<BookingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final loggedIn = Api.token != null && Api.token!.isNotEmpty;
     return Scaffold(
       appBar: AppBar(title: const Text('إتمام الحجز')),
       body: ListView(
@@ -125,7 +129,8 @@ class _BookingScreenState extends State<BookingScreen> {
             onTap: () => pick(false),
           ),
           stepper('عدد الضيوف', guests, (v) => setState(() => guests = v)),
-          stepper('الكمية', quantity, (v) => setState(() => quantity = v)),
+          stepper(
+              'الكمية', quantity, (v) => setState(() => quantity = v)),
           const Divider(),
           ListTile(
             title: Text('المجموع التقديري ($nights ليلة)'),
@@ -134,17 +139,18 @@ class _BookingScreenState extends State<BookingScreen> {
                     fontSize: 20, fontWeight: FontWeight.bold)),
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: tokenCtrl,
-            decoration: const InputDecoration(
-              labelText: 'accessToken (مؤقت لحد مهمة تسجيل الدخول T14)',
-              border: OutlineInputBorder(),
-            ),
+          ListTile(
+            leading: Icon(loggedIn ? Icons.verified_user : Icons.lock),
+            title: Text(loggedIn
+                ? 'مسجل دخول: ${Api.phone ?? ''}'
+                : 'لازم تسجل دخولك قبل تأكيد الحجز'),
           ),
           const SizedBox(height: 20),
           FilledButton(
             onPressed: busy ? null : submit,
-            child: Text(busy ? 'جاري الحجز…' : 'تأكيد الحجز'),
+            child: Text(busy
+                ? 'جاري الحجز…'
+                : (loggedIn ? 'تأكيد الحجز' : 'سجل دخولك وكمل الحجز')),
           ),
         ],
       ),

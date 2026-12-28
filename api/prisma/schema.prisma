@@ -1,0 +1,635 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum KycStatus {
+  pending
+  verified
+  rejected
+}
+
+model User {
+  id                   String                @id @default(uuid()) @db.Uuid
+  phone                String                @unique
+  fullName             String?               @map("full_name")
+  kycStatus            KycStatus             @default(pending) @map("kyc_status")
+  strikePoints         Int                   @default(0) @map("strike_points")
+  isActive             Boolean               @default(true) @map("is_active")
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt            DateTime?             @map("deleted_at") @db.Timestamptz
+  roles                UserRole[]
+  sessions             UserSession[]
+  merchantProfile      MerchantProfile?
+  farmProfile          FarmProfile?
+  tourismOfficeProfile TourismOfficeProfile?
+  delegateProfile      DelegateProfile?
+  kycDocuments         KycDocument[]
+  listings             Listing[]             @relation("SellerListings")
+  bookings             Booking[]             @relation("CustomerBookings")
+  favorites            Favorite[]
+  reportsMade          Report[]              @relation("ReporterReports")
+  notifications        Notification[]
+  pushTokens           PushToken[]
+  strikes              Strike[]
+
+  @@map("users")
+}
+
+model Role {
+  id     String     @id @default(uuid()) @db.Uuid
+  code   String     @unique
+  nameAr String     @map("name_ar")
+  users  UserRole[]
+
+  @@map("roles")
+}
+
+model UserRole {
+  userId String @map("user_id") @db.Uuid
+  roleId String @map("role_id") @db.Uuid
+  user   User   @relation(fields: [userId], references: [id])
+  role   Role   @relation(fields: [roleId], references: [id])
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model OtpCode {
+  id         String    @id @default(uuid()) @db.Uuid
+  phone      String
+  codeHash   String    @map("code_hash")
+  purpose    String
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([phone, expiresAt])
+  @@map("otp_codes")
+}
+
+model UserSession {
+  id        String         @id @default(uuid()) @db.Uuid
+  userId    String         @map("user_id") @db.Uuid
+  deviceFp  String?        @map("device_fp")
+  ipAddr    String?        @map("ip_addr")
+  revokedAt DateTime?      @map("revoked_at") @db.Timestamptz
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  user      User           @relation(fields: [userId], references: [id])
+  tokens    RefreshToken[]
+
+  @@map("user_sessions")
+}
+
+model RefreshToken {
+  id        String      @id @default(uuid()) @db.Uuid
+  sessionId String      @map("session_id") @db.Uuid
+  tokenHash String      @unique @map("token_hash")
+  expiresAt DateTime    @map("expires_at") @db.Timestamptz
+  revokedAt DateTime?   @map("revoked_at") @db.Timestamptz
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  session   UserSession @relation(fields: [sessionId], references: [id])
+
+  @@map("refresh_tokens")
+}
+
+// ===== Part 2: reference data, profiles, KYC =====
+// Append at the END of prisma/schema.prisma
+// Also add these relations inside model User:
+//   merchantProfile      MerchantProfile?
+//   farmProfile          FarmProfile?
+//   tourismOfficeProfile TourismOfficeProfile?
+//   delegateProfile      DelegateProfile?
+//   kycDocuments         KycDocument[]
+
+model Governorate {
+  id       String    @id @default(uuid()) @db.Uuid
+  nameAr   String    @map("name_ar")
+  nameEn   String    @map("name_en")
+  sort     Int       @default(0)
+  isActive Boolean   @default(true) @map("is_active")
+  listings Listing[]
+
+  @@map("governorates")
+}
+
+model Category {
+  id       String     @id @default(uuid()) @db.Uuid
+  section  String
+  nameAr   String     @map("name_ar")
+  parentId String?    @map("parent_id") @db.Uuid
+  sort     Int        @default(0)
+  isActive Boolean    @default(true) @map("is_active")
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryTree")
+  listings Listing[]
+
+  @@index([section])
+  @@map("categories")
+}
+
+model MerchantProfile {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  storeName    String   @map("store_name")
+  commercialNo String?  @map("commercial_no")
+  description  String?
+  logoUrl      String?  @map("logo_url")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  user         User     @relation(fields: [userId], references: [id])
+
+  @@map("merchant_profiles")
+}
+
+model FarmProfile {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  farmName     String   @map("farm_name")
+  commercialNo String?  @map("commercial_no")
+  description  String?
+  logoUrl      String?  @map("logo_url")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  user         User     @relation(fields: [userId], references: [id])
+
+  @@map("farm_profiles")
+}
+
+model TourismOfficeProfile {
+  id               String            @id @default(uuid()) @db.Uuid
+  userId           String            @unique @map("user_id") @db.Uuid
+  officeName       String            @map("office_name")
+  licenseNo        String?           @map("license_no")
+  commercialNo     String?           @map("commercial_no")
+  description      String?
+  logoUrl          String?           @map("logo_url")
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+  user             User              @relation(fields: [userId], references: [id])
+  delegateProfiles DelegateProfile[]
+
+  @@map("tourism_office_profiles")
+}
+
+model DelegateProfile {
+  id        String                @id @default(uuid()) @db.Uuid
+  userId    String                @unique @map("user_id") @db.Uuid
+  officeId  String?               @map("office_id") @db.Uuid
+  isActive  Boolean               @default(true) @map("is_active")
+  createdAt DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+  user      User                  @relation(fields: [userId], references: [id])
+  office    TourismOfficeProfile? @relation(fields: [officeId], references: [id])
+
+  @@map("delegate_profiles")
+}
+
+model KycDocument {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  docType    String    @map("doc_type")
+  fileUrl    String    @map("file_url")
+  status     KycStatus @default(pending)
+  reviewedBy String?   @map("reviewed_by") @db.Uuid
+  reviewedAt DateTime? @map("reviewed_at") @db.Timestamptz
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  user       User      @relation(fields: [userId], references: [id])
+
+  @@index([userId, status])
+  @@map("kyc_documents")
+}
+
+// ===== Part 3: listings, images, three launch sections =====
+// Append at the END of prisma/schema.prisma
+// Also add inside model User:
+//   listings Listing[] @relation("SellerListings")
+// Also add inside model Governorate:
+//   listings Listing[]
+// Also add inside model Category:
+//   listings Listing[]
+
+enum ListingStatus {
+  draft
+  pending_review
+  active
+  shadow_hold
+  rejected
+  expired
+  archived
+}
+
+enum Section {
+  tourism
+  farm
+  market
+}
+
+model Listing {
+  id            String          @id @default(uuid()) @db.Uuid
+  sellerId      String          @map("seller_id") @db.Uuid
+  section       Section
+  categoryId    String          @map("category_id") @db.Uuid
+  governorateId String          @map("governorate_id") @db.Uuid
+  title         String
+  description   String
+  price         Decimal         @db.Decimal(10, 2)
+  priceUnit     String          @map("price_unit")
+  currency      String          @default("JOD")
+  status        ListingStatus   @default(pending_review)
+  riskScore     Int             @default(0) @map("risk_score")
+  isVerified    Boolean         @default(false) @map("is_verified")
+  locationText  String?         @map("location_text")
+  latitude      Decimal?        @db.Decimal(10, 7)
+  longitude     Decimal?        @db.Decimal(10, 7)
+  expiresAt     DateTime?       @map("expires_at") @db.Timestamptz
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt     DateTime?       @map("deleted_at") @db.Timestamptz
+  seller        User            @relation("SellerListings", fields: [sellerId], references: [id])
+  category      Category        @relation(fields: [categoryId], references: [id])
+  governorate   Governorate     @relation(fields: [governorateId], references: [id])
+  images        ListingImage[]
+  tourismDetail TourismListing?
+  farmDetail    FarmListing?
+  marketDetail  MarketListing?
+  bookings      Booking[]
+  favorites     Favorite[]
+  reports       Report[]
+
+  @@index([section, status, price])
+  @@index([governorateId, section])
+  @@map("listings")
+}
+
+model ListingImage {
+  id        String   @id @default(uuid()) @db.Uuid
+  listingId String   @map("listing_id") @db.Uuid
+  url       String
+  phash     String?
+  ocrText   String?  @map("ocr_text")
+  sort      Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  listing   Listing  @relation(fields: [listingId], references: [id])
+
+  @@index([listingId, sort])
+  @@map("listing_images")
+}
+
+model TourismListing {
+  listingId    String  @id @map("listing_id") @db.Uuid
+  durationDays Int     @map("duration_days")
+  includes     String?
+  excludes     String?
+  maxGuests    Int     @default(1) @map("max_guests")
+  listing      Listing @relation(fields: [listingId], references: [id])
+
+  @@map("tourism_listings")
+}
+
+model FarmListing {
+  listingId String  @id @map("listing_id") @db.Uuid
+  capacity  Int
+  hasPool   Boolean @default(false) @map("has_pool")
+  amenities String?
+  listing   Listing @relation(fields: [listingId], references: [id])
+
+  @@map("farm_listings")
+}
+
+model MarketListing {
+  listingId String  @id @map("listing_id") @db.Uuid
+  condition String  @default("new")
+  stock     Int     @default(1)
+  delivery  Boolean @default(false)
+  listing   Listing @relation(fields: [listingId], references: [id])
+
+  @@map("market_listings")
+}
+
+// ===== Part 4: bookings, payments, escrow, subscriptions =====
+// Append at the END of prisma/schema.prisma
+// Add inside model User:
+//   bookings  Booking[] @relation("CustomerBookings")
+//   favorites Favorite[]
+// Add inside model Listing:
+//   bookings  Booking[]
+//   favorites Favorite[]
+
+enum BookingStatus {
+  pending_payment
+  confirmed
+  in_progress
+  completed
+  cancelled
+  disputed
+  refunded
+}
+
+model Booking {
+  id            String        @id @default(uuid()) @db.Uuid
+  customerId    String        @map("customer_id") @db.Uuid
+  listingId     String        @map("listing_id") @db.Uuid
+  delegateId    String?       @map("delegate_id") @db.Uuid
+  status        BookingStatus @default(pending_payment)
+  startDate     DateTime?     @map("start_date") @db.Timestamptz
+  endDate       DateTime?     @map("end_date") @db.Timestamptz
+  guests        Int?
+  quantity      Int           @default(1)
+  delivery      Boolean       @default(false)
+  priceSnapshot Decimal       @map("price_snapshot") @db.Decimal(10, 2)
+  totalAmount   Decimal       @map("total_amount") @db.Decimal(10, 2)
+  currency      String        @default("JOD")
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  customer      User          @relation("CustomerBookings", fields: [customerId], references: [id])
+  listing       Listing       @relation(fields: [listingId], references: [id])
+  payments      Payment[]
+  refunds       Refund[]
+  review        Review?
+
+  @@index([customerId, status])
+  @@index([listingId, startDate])
+  @@map("bookings")
+}
+
+model FarmBookingDate {
+  id        String   @id @default(uuid()) @db.Uuid
+  listingId String   @map("listing_id") @db.Uuid
+  date      DateTime @db.Date
+  bookingId String?  @map("booking_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([listingId, date])
+  @@map("farm_booking_dates")
+}
+
+model Favorite {
+  userId    String   @map("user_id") @db.Uuid
+  listingId String   @map("listing_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  user      User     @relation(fields: [userId], references: [id])
+  listing   Listing  @relation(fields: [listingId], references: [id])
+
+  @@id([userId, listingId])
+  @@map("favorites")
+}
+
+enum PaymentStatus {
+  pending
+  held_in_escrow
+  released
+  failed
+  refunded
+}
+
+model Payment {
+  id           String           @id @default(uuid()) @db.Uuid
+  bookingId    String           @map("booking_id") @db.Uuid
+  gateway      String
+  gatewayRef   String?          @unique @map("gateway_ref")
+  amount       Decimal          @db.Decimal(10, 2)
+  escrowAmount Decimal          @map("escrow_amount") @db.Decimal(10, 2)
+  status       PaymentStatus    @default(pending)
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+  booking      Booking          @relation(fields: [bookingId], references: [id])
+  webhooks     PaymentWebhook[]
+
+  @@map("payments")
+}
+
+model PaymentWebhook {
+  id        String   @id @default(uuid()) @db.Uuid
+  paymentId String?  @map("payment_id") @db.Uuid
+  gateway   String
+  eventType String   @map("event_type")
+  payload   Json
+  processed Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  payment   Payment? @relation(fields: [paymentId], references: [id])
+
+  @@map("payment_webhooks")
+}
+
+model Refund {
+  id        String   @id @default(uuid()) @db.Uuid
+  bookingId String   @map("booking_id") @db.Uuid
+  amount    Decimal  @db.Decimal(10, 2)
+  reason    String?
+  status    String   @default("pending")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  booking   Booking  @relation(fields: [bookingId], references: [id])
+
+  @@map("refunds")
+}
+
+model CommissionRate {
+  id       String  @id @default(uuid()) @db.Uuid
+  section  Section
+  plan     String
+  percent  Decimal @db.Decimal(5, 2)
+  isActive Boolean @default(true) @map("is_active")
+
+  @@unique([section, plan])
+  @@map("commission_rates")
+}
+
+model Payout {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  bookingId String?   @map("booking_id") @db.Uuid
+  amount    Decimal   @db.Decimal(10, 2)
+  kind      String
+  status    String    @default("pending")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  paidAt    DateTime? @map("paid_at") @db.Timestamptz
+
+  @@index([userId, status])
+  @@map("payouts")
+}
+
+model SubscriptionPlan {
+  id            String         @id @default(uuid()) @db.Uuid
+  code          String         @unique
+  nameAr        String         @map("name_ar")
+  section       Section?
+  monthlyPrice  Decimal        @map("monthly_price") @db.Decimal(10, 2)
+  isActive      Boolean        @default(true) @map("is_active")
+  subscriptions Subscription[]
+
+  @@map("subscription_plans")
+}
+
+model Subscription {
+  id        String                @id @default(uuid()) @db.Uuid
+  userId    String                @map("user_id") @db.Uuid
+  planId    String                @map("plan_id") @db.Uuid
+  status    String                @default("active")
+  startsAt  DateTime              @map("starts_at") @db.Timestamptz
+  endsAt    DateTime              @map("ends_at") @db.Timestamptz
+  createdAt DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  plan      SubscriptionPlan      @relation(fields: [planId], references: [id])
+  invoices  SubscriptionInvoice[]
+
+  @@index([userId, status])
+  @@map("subscriptions")
+}
+
+model SubscriptionInvoice {
+  id             String       @id @default(uuid()) @db.Uuid
+  subscriptionId String       @map("subscription_id") @db.Uuid
+  amount         Decimal      @db.Decimal(10, 2)
+  status         String       @default("pending")
+  issuedAt       DateTime     @default(now()) @map("issued_at") @db.Timestamptz
+  paidAt         DateTime?    @map("paid_at") @db.Timestamptz
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id])
+
+  @@map("subscription_invoices")
+}
+
+model Review {
+  id         String   @id @default(uuid()) @db.Uuid
+  bookingId  String   @unique @map("booking_id") @db.Uuid
+  customerId String   @map("customer_id") @db.Uuid
+  rating     Int
+  comment    String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  booking    Booking  @relation(fields: [bookingId], references: [id])
+
+  @@map("reviews")
+}
+
+// ===== Part 5 (final): trust, chat, notifications, admin =====
+// Append at the END of prisma/schema.prisma
+// Add inside model User:
+//   reportsMade   Report[] @relation("ReporterReports")
+//   notifications Notification[]
+//   pushTokens    PushToken[]
+//   strikes       Strike[]
+// Add inside model Listing:
+//   reports Report[]
+
+model Report {
+  id           String   @id @default(uuid()) @db.Uuid
+  reporterId   String   @map("reporter_id") @db.Uuid
+  listingId    String?  @map("listing_id") @db.Uuid
+  targetUserId String?  @map("target_user_id") @db.Uuid
+  reason       String
+  details      String?
+  status       String   @default("open")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  reporter     User     @relation("ReporterReports", fields: [reporterId], references: [id])
+  listing      Listing? @relation(fields: [listingId], references: [id])
+
+  @@index([status])
+  @@map("reports")
+}
+
+model Strike {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  points    Int
+  reason    String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@map("strikes")
+}
+
+model Conversation {
+  id        String               @id @default(uuid()) @db.Uuid
+  listingId String?              @map("listing_id") @db.Uuid
+  bookingId String?              @map("booking_id") @db.Uuid
+  createdAt DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  members   ConversationMember[]
+  messages  Message[]
+
+  @@map("conversations")
+}
+
+model ConversationMember {
+  conversationId String       @map("conversation_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+
+  @@id([conversationId, userId])
+  @@map("conversation_members")
+}
+
+model Message {
+  id             String              @id @default(uuid()) @db.Uuid
+  conversationId String              @map("conversation_id") @db.Uuid
+  senderId       String              @map("sender_id") @db.Uuid
+  body           String?
+  isBlocked      Boolean             @default(false) @map("is_blocked")
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  conversation   Conversation        @relation(fields: [conversationId], references: [id])
+  attachments    MessageAttachment[]
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model MessageAttachment {
+  id        String  @id @default(uuid()) @db.Uuid
+  messageId String  @map("message_id") @db.Uuid
+  url       String
+  message   Message @relation(fields: [messageId], references: [id])
+
+  @@map("message_attachments")
+}
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  type      String
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime? @map("read_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+model PushToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  token     String   @unique
+  platform  String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@map("push_tokens")
+}
+
+model AdminAuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  adminId   String   @map("admin_id") @db.Uuid
+  action    String
+  entity    String
+  entityId  String?  @map("entity_id") @db.Uuid
+  details   Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([entity, entityId])
+  @@map("admin_audit_logs")
+}
+
+model FeatureFlag {
+  id        String  @id @default(uuid()) @db.Uuid
+  key       String  @unique
+  isEnabled Boolean @default(false) @map("is_enabled")
+  note      String?
+
+  @@map("feature_flags")
+}

@@ -1,0 +1,23 @@
+import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { AuthGuard } from '../auth/auth.guard.js';
+import { AdminService } from './admin.service.js';
+
+@Controller('admin')
+@UseGuards(AuthGuard)
+export class AdminController {
+  constructor(private admin: AdminService) {}
+
+  @Get('listings/pending')
+  pending(@Req() req: any) {
+    return this.admin.pendingListings(req.user.sub);
+  }
+
+  @Post('listings/:id/status')
+  setStatus(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() body: { status: string },
+  ) {
+    return this.admin.setListingStatus(req.user.sub, id, body.status);
+  }
+}

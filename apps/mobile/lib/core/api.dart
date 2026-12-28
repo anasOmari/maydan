@@ -4,12 +4,63 @@ import 'package:http/http.dart' as http;
 class Api {
   static const baseUrl = 'http://localhost:3000';
   static String? token;
+  static String? phone;
 
   static Map<String, String> get _headers => {
         'Content-Type': 'application/json',
         if (token != null && token!.isNotEmpty)
           'Authorization': 'Bearer $token',
       };
+
+  static Map<String, dynamic> _decode(http.Response res, String what) {
+    dynamic data;
+    try {
+      data = jsonDecode(res.body);
+    } catch (_) {
+      data = res.body;
+    }
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('$what failed ${res.statusCode}: $data');
+    }
+    return data is Map<String, dynamic> ? data : {'result': data};
+  }
+
+  static Future<void> requestOtp(String phoneNumber) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/auth/otp/request'),
+      headers: _headers,
+      body: jsonEncode({'phone': phoneNumber}),
+    );
+    _decode(res, 'Request OTP');
+    phone = phoneNumber;
+  }
+
+  static Future<Map<String, dynamic>> verifyOtp(
+      String phoneNumber, String code) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/auth/otp/verify'),
+      headers: _headers,
+      body: jsonEncode({'phone': phoneNumber, 'code': code}),
+    );
+    final data = _decode(res, 'Verify OTP');
+    final access = data['accessToken'] ?? data['token'] ?? data['access_token'];
+    if (access == null || '$access'.isEmpty) {
+      throw Exception('Verify OTP returned no accessToken: $data');
+    }
+    token = '$access';
+    phone = phoneNumber;
+    return data;
+  }
+
+  static Future<Map<String, dynamic>> me() async {
+    final res = await http.get(Uri.parse('$baseUrl/users/me'), headers: _headers);
+    return _decode(res, 'Me');
+  }
+
+  static void logout() {
+    token = null;
+    phone = null;
+  }
 
   static Future<List<dynamic>> listings(String section) async {
     final res =
@@ -47,11 +98,7 @@ class Api {
         'quantity': quantity,
       }),
     );
-    final data = jsonDecode(res.body);
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('Booking failed ${res.statusCode}: $data');
-    }
-    return data is Map<String, dynamic> ? data : {'result': data};
+    return _decode(res, 'Booking');
   }
 
   static Future<List<dynamic>> myBookings() async {

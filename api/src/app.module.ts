@@ -1,0 +1,33 @@
+import { Module } from '@nestjs/common';
+import { AdminModule } from './admin/admin.module.js';
+import { AppController } from './app.controller.js';
+import { AppService } from './app.service.js';
+import { AuthModule } from './auth/auth.module.js';
+import { BookingsModule } from './bookings/bookings.module.js';
+import { ChatModule } from './chat/chat.module.js';
+import { ListingsModule } from './listings/listings.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
+import { PaymentsModule } from './payments/payments.module.js';
+import { PrismaModule } from './prisma/prisma.module.js';
+import { SubscriptionsModule } from './subscriptions/subscriptions.module.js';
+import { TrustModule } from './trust/trust.module.js';
+import { UsersModule } from './users/users.module.js';
+
+@Module({
+  imports: [
+    PrismaModule,
+    AuthModule,
+    UsersModule,
+    ListingsModule,
+    BookingsModule,
+    PaymentsModule,
+    AdminModule,
+    SubscriptionsModule,
+    ChatModule,
+    NotificationsModule,
+    TrustModule,
+  ],
+  controllers: [AppController],
+  providers: [AppService],
+})
+export class AppModule {}
