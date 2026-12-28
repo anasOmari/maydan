@@ -7,6 +7,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 abstract interface class TokenStorage {
   Future<String?> readToken();
   Future<void> saveToken(String token);
+  Future<String?> readRefreshToken();
+  Future<void> saveRefreshToken(String token);
   Future<String?> readPhone();
   Future<void> savePhone(String phone);
   Future<void> clear();
@@ -18,6 +20,7 @@ class SecureTokenStorage implements TokenStorage {
   const SecureTokenStorage([this._storage = const FlutterSecureStorage()]);
 
   static const _tokenKey = 'maydan_access_token';
+  static const _refreshKey = 'maydan_refresh_token';
   static const _phoneKey = 'maydan_phone';
 
   @override
@@ -26,6 +29,13 @@ class SecureTokenStorage implements TokenStorage {
   @override
   Future<void> saveToken(String token) =>
       _storage.write(key: _tokenKey, value: token);
+
+  @override
+  Future<String?> readRefreshToken() => _storage.read(key: _refreshKey);
+
+  @override
+  Future<void> saveRefreshToken(String token) =>
+      _storage.write(key: _refreshKey, value: token);
 
   @override
   Future<String?> readPhone() => _storage.read(key: _phoneKey);
@@ -37,6 +47,7 @@ class SecureTokenStorage implements TokenStorage {
   @override
   Future<void> clear() async {
     await _storage.delete(key: _tokenKey);
+    await _storage.delete(key: _refreshKey);
     await _storage.delete(key: _phoneKey);
   }
 }

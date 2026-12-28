@@ -24,6 +24,7 @@ import {
   type SuspiciousPriceListing,
   type UserBanResponse,
 } from './admin.domain';
+import AuditLogSection from './audit-log-section';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
 
@@ -41,6 +42,9 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  // T76: audit section visible only after an admin-only endpoint
+  // succeeds with this token (API enforces admin regardless).
+  const [isAdmin, setIsAdmin] = useState(false);
 
   async function loadAll(t: string) {
     if (!t.trim()) return;
@@ -60,9 +64,11 @@ export default function AdminPage() {
           fetch(`${API}/admin/listings/stolen-photos`, { headers }),
         ]);
       if (!listingsRes.ok) {
+        setIsAdmin(false);
         setError(`خطأ تحميل الإعلانات (${listingsRes.status})`);
         return;
       }
+      setIsAdmin(true);
       if (!reportsRes.ok) {
         setError(`خطأ تحميل البلاغات (${reportsRes.status})`);
         return;
@@ -100,6 +106,7 @@ export default function AdminPage() {
       setContactLeaks(await contactLeaksRes.json());
       setStolenPhotos(await stolenPhotosRes.json());
     } catch {
+      setIsAdmin(false);
       setError('تعذر الاتصال بالخادم');
     } finally {
       setLoading(false);
@@ -612,6 +619,8 @@ export default function AdminPage() {
           </div>
         ))}
       </section>
+
+      <AuditLogSection token={token} visible={isAdmin} />
 
       <section style={{ marginTop: 32 }}>
         <h2>الإعلانات المعلقة ({items.length})</h2>

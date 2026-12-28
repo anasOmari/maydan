@@ -251,3 +251,69 @@ export type ResolveStolenPhotoResponse = {
   stolenPhotoOfId: string | null;
   flaggedCount: number;
 };
+
+// T76 admin audit-log section: types, labels, query building and page
+// math live in domain; the page only renders state and forwards input.
+export type AuditLogItem = {
+  id: string;
+  adminId: string;
+  action: string;
+  entity: string;
+  entityId: string | null;
+  details: unknown;
+  createdAt: string;
+};
+
+export type AuditLogPage = {
+  items: AuditLogItem[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type AuditLogFilters = {
+  entity: string;
+  action: string;
+  adminId: string;
+};
+
+export const AUDIT_LOG_PAGE_SIZE = 20;
+
+const AUDIT_ENTITY_LABELS: Record<string, string> = {
+  listing: 'إعلان',
+  booking: 'حجز',
+  report: 'بلاغ',
+  user: 'مستخدم',
+};
+
+export function auditEntityLabel(entity: string): string {
+  return AUDIT_ENTITY_LABELS[entity] ?? entity;
+}
+
+export function auditLogQuery(
+  filters: AuditLogFilters,
+  offset: number,
+): string {
+  const params = new URLSearchParams({
+    limit: String(AUDIT_LOG_PAGE_SIZE),
+    offset: String(Math.max(0, offset)),
+  });
+  for (const key of ['entity', 'action', 'adminId'] as const) {
+    const value = filters[key].trim();
+    if (value) params.set(key, value);
+  }
+  return params.toString();
+}
+
+export function auditLogPageInfo(page: AuditLogPage) {
+  const from = page.total === 0 ? 0 : page.offset + 1;
+  const to = Math.min(page.total, page.offset + page.items.length);
+  return {
+    from,
+    to,
+    hasPrev: page.offset > 0,
+    hasNext: page.offset + page.items.length < page.total,
+    prevOffset: Math.max(0, page.offset - AUDIT_LOG_PAGE_SIZE),
+    nextOffset: page.offset + AUDIT_LOG_PAGE_SIZE,
+  };
+}

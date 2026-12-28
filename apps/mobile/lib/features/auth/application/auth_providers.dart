@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/api.dart';
 import '../../notifications/application/push_token_providers.dart';
 import '../data/auth_repository.dart';
 import '../domain/auth_errors.dart';
@@ -13,11 +14,16 @@ class AuthState {
   final bool loggedIn;
   final String? phone;
 
+  /// Arabic reason the session ended (expired/banned), shown on the
+  /// login screen; null during a normal session.
+  final String? sessionMessage;
+
   const AuthState({
     this.busy = false,
     this.codeSent = false,
     this.loggedIn = false,
     this.phone,
+    this.sessionMessage,
   });
 
   AuthState copyWith({
@@ -25,12 +31,16 @@ class AuthState {
     bool? codeSent,
     bool? loggedIn,
     String? phone,
+    String? sessionMessage,
+    bool clearSessionMessage = false,
   }) {
     return AuthState(
       busy: busy ?? this.busy,
       codeSent: codeSent ?? this.codeSent,
       loggedIn: loggedIn ?? this.loggedIn,
       phone: phone ?? this.phone,
+      sessionMessage:
+          clearSessionMessage ? null : (sessionMessage ?? this.sessionMessage),
     );
   }
 }
@@ -40,6 +50,11 @@ class AuthNotifier extends Notifier<AuthState> {
   @override
   AuthState build() {
     final repo = ref.read(authRepositoryProvider);
+    // T75: dead session (refresh rejected / second 401) flips the app
+    // back to logged-out with the Arabic reason for the login screen.
+    Api.onSessionExpired = (messageAr) {
+      state = AuthState(sessionMessage: messageAr);
+    };
     return AuthState(loggedIn: repo.isLoggedIn, phone: repo.phone);
   }
 
@@ -74,6 +89,7 @@ class AuthNotifier extends Notifier<AuthState> {
         busy: false,
         loggedIn: true,
         phone: '${me['phone'] ?? phone}',
+        clearSessionMessage: true,
       );
       await ref.read(pushTokenProvider.notifier).registerFromEnvironment();
       return null;

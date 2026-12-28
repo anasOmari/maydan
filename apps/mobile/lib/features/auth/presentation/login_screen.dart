@@ -76,6 +76,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           const SizedBox(height: AppSpacing.sm),
           const Text('رح نبعثلك رمز تحقق OTP، بدون كلمة سر.',
               textAlign: TextAlign.center),
+          if (auth.sessionMessage != null) ...[
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              auth.sessionMessage!,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
           const SizedBox(height: AppSpacing.xl),
           TextField(
             controller: _phoneCtrl,

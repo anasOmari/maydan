@@ -1,27 +1,25 @@
-DONE taskId=T74
-Batch T72+T73+T74 in ONE push (session lifecycle, image content check, audit read). CI before batch: run #33 on b972cf9 (T69-T71) GREEN verified via GitHub Actions API. Gaps verified in code first: CORS production allowlist already existed (cors.config.ts) and upload size/mime allowlist already existed, so those candidates were dropped; the three below were fully open. Backend-only; Riverpod/Feature-First/presentation purity untouched, no setState in batch. No live deployment, real payment, or SMS claimed; launch waits Anas's 4 account steps (Supabase, Firebase, Railway, Cloudflare/sooqflare.com) + SMS/payment adapters.
+DONE taskId=T77
+Batch T75+T76+T77 in ONE push (mobile session wiring, admin audit-log page, HTTP contract tests). CI before batch: df8f066 GREEN (Actions run 34 success, verified by parent). Gaps verified in code first: mobile never stored the refresh token, never refreshed on 401, logout was local-only; admin web had no audit-log section; supertest was installed but no contract tests existed. No live deployment, real payment, or SMS claimed; launch waits Anas's 4 account steps (Supabase, Firebase, Railway, Cloudflare/sooqflare.com) + SMS/payment adapters.
 
-## T72 — refresh-token rotation + logout/revocation
-- Gap: access token lives 15m and a refresh token was issued at OTP verify, but NO /auth/refresh and NO logout existed — users logged out every 15 minutes and a stolen refresh token could never be revoked.
-- `api/src/auth/session.policy.ts` (new, single source): 30d refresh TTL, sha256 hash, usability (token+session not revoked, not expired), Arabic messages.
-- `token.service.ts`: issue() unchanged shape via shared createRefreshToken; refresh() rotates — presented token claimed atomically (updateMany revokedAt:null) inside a transaction, replacement in same session, new access token; already-revoked token presented = reuse/theft -> whole session revoked, Arabic 401; expired/unknown/revoked-session Arabic 401 with zero new tokens; banned user -> session revoked + banned Arabic message. logout() revokes token+session, idempotent and leak-free (unknown token gets same {loggedOut:true}). Missing token = Arabic 400. Global rate-limit guard already covers both routes.
-- Controller: POST /auth/refresh, POST /auth/logout.
-- Spec `session-refresh.spec.ts` (6 tests): rotation same-session + access verifies, reuse revokes session and kills rotated token, expired/unknown write nothing, banned revokes, logout idempotent/leak-free, Arabic 400. In-memory Prisma mock; real PG concurrency only proven on staging/CI with a DB.
+## T75 — mobile session wiring
+- `core/storage/token_storage.dart`: refresh token added to the TokenStorage interface + SecureTokenStorage (Keychain/Keystore, cleared with the session).
+- `core/session/session_policy.dart` (new, single source): expired/banned Arabic messages, SessionExpiredException, server-message mapping (banned wording wins, Arabic passes, else expired).
+- `core/api.dart`: verifyOtp stores access+refresh; every authenticated call (me, listings create/price/image upload, bookings, KYC, cancel/dispute, push token, delegate) goes through one `_authed` wrapper — 401 triggers a single-flight POST /auth/refresh (concurrent 401s share one in-flight future), original request retried exactly once with rotated tokens (multipart rebuilt per attempt); refresh rejection or a second 401 clears secure storage, notifies the auth layer, throws Arabic SessionExpiredException; refresh itself bypasses the wrapper (no loops); network failure during refresh keeps tokens (not proof of death). Logout POSTs /auth/logout and clears local storage in `finally`, even when the network fails.
+- Auth application state carries `sessionMessage`; home listens and returns to login with Arabic snackbar (only when home is the current route); login screen shows the reason banner. Riverpod only, no setState added.
+- Tests `test/session_wiring_test.dart` (6): 401→refresh→retry with rotated tokens stored, concurrent 401s = 1 refresh, banned refresh clears+notifies+no retry, second 401 expires without loop, logout clears on network failure, verifyOtp stores refresh token.
 
-## T73 — image magic bytes always verified
-- Gap: listings upload sniffed magic bytes only for application/octet-stream; any file declaring image/jpeg (HTML/script/polyglot) was stored and served as an image.
-- `api/src/listings/image-content.policy.ts` (new, single source): sniffImageExt (JPEG/PNG full 8-byte signature/WebP RIFF) + resolveImageExt — declared image MIME must match sniffed content, octet-stream falls back to sniffed, anything else rejected. Wired in listings.service upload before contact-leak/phash/storage writes; 5MB limit and owner/status checks unchanged; dead ALLOWED_MIME_EXT removed.
-- Spec `image-content.spec.ts` (4 tests): real signatures, matching + octet-stream accepted, disguised HTML-as-jpeg/png rejected, mismatched image types and text/html declared rejected. Existing stolen-photo upload tests (real JPEG bytes) still pass.
+## T76 — admin web audit-log section
+- `admin.domain.ts`: AuditLogItem/Page/Filters types, entity labels, `auditLogQuery` (entity/action/adminId + limit/offset), `auditLogPageInfo` pagination math — no business logic in presentation.
+- `admin/audit-log-section.tsx` (new): GET /admin/audit-logs with entity/action/adminId filters, prev/next pagination (20/page, from–to of total), Arabic RTL, loading/empty/error states.
+- `admin/page.tsx`: section rendered only after an admin-only endpoint succeeds with the token (`isAdmin`); non-admin/anon never sees it, and the API still enforces admin itself (proven in T77: 401/403).
 
-## T74 — admin audit log read endpoint
-- Gap: adminAuditLog rows written by every admin action (10 call sites) but no endpoint could read them; moderation history invisible.
-- `api/src/admin/audit-log.policy.ts` (new): filter sanitising (entity/action/adminId trimmed, capped length, empties dropped) + page bounds (default 50, max 100, offset >= 0).
-- `admin.service.auditLogs`: requireAdmin first (non-admin refused before any audit read), newest first, {items,total,limit,offset}. Controller GET /admin/audit-logs behind existing AuthGuard.
-- Spec `audit-log.spec.ts` (3 tests): non-admin refused with zero reads, admin filtered/capped/newest-first with total, policy clamps.
+## T77 — HTTP contract tests (supertest)
+- `api/test/http-contract.spec.ts` (5 tests, included in `npm test`): real Nest routing + AuthGuard + RateLimitGuard + ErrorContractFilter over supertest, only Prisma/storage faked in memory.
+- Refresh rotates; reuse of the old token = Arabic 401 contract and revokes the session (rotated token dies too); missing token = Arabic 400 with requestId. Logout revokes (refresh after = 401), unknown token = same {loggedOut:true}, missing = 400. Audit-logs: anon 401, non-admin 403, admin filtered page {items,total,limit,offset}. Image upload: anon 401, HTML disguised as image/jpeg = 400, real JPEG bytes = 201 with stored URL.
 
 ## Evidence (local, real)
-- api: npm run build OK; npm test 196/196 (44 files; was 183/183, +13 new).
-- mobile: flutter analyze clean; flutter test 14/14; flutter build web OK.
+- api: npm run build OK; npm test 201/201 (45 files; was 196/196, +5 contract).
+- mobile: flutter analyze clean; flutter test 20/20 (was 14/14, +6 session); flutter build web OK.
 - web: next build OK (/, /_not-found, /admin static).
-- Quality gate: no setState in apps/mobile/lib/features; no secrets logged; Arabic user-facing messages; single-source policy files per rule.
-- NOT verified: live DB boot, real SMS/payment, deployment, real-PG transaction concurrency. CI for this push verified after push via Actions API.
+- Quality gate: grep setState in apps/mobile/lib/features = none; lib root = main.dart only; grep ^const _ in presentation = none; no secrets logged; Arabic user-facing messages; single-source policy/domain files per rule.
+- NOT verified: live DB boot, real SMS/payment, deployment, real-PG transaction concurrency, real object storage. CI for this push verified after push via Actions/Gmail.

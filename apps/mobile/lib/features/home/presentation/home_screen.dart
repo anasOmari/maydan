@@ -124,6 +124,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final listings = ref.watch(listingsProvider);
     final filtersState = ref.watch(browseFiltersProvider);
     final loggedIn = ref.watch(authProvider).loggedIn;
+    // T75: session died mid-use -> Arabic message + back to login.
+    ref.listen(authProvider.select((a) => a.sessionMessage), (prev, next) {
+      if (next == null || next == prev) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(next)));
+      Navigator.push<bool>(
+        context,
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+      );
+    });
     final meta = SectionMeta.of(section);
     return Scaffold(
       appBar: AppBar(
