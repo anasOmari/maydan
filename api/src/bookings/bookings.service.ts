@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { calculateCancellationSettlement } from './cancellation.calculator.js';
 import {
   calculateTourismDelegateSplit,
   TourismDelegateSplit,
@@ -48,74 +49,130 @@ export class BookingsService {
     });
   }
 
-  // Cancellation policy (approved 2026-12-28): refund 100% when cancelling
-  // 72+ hours before start, 50% between 24 and 72 hours, 0% under 24 hours.
-  // Unpaid bookings (pending_payment) cancel with no refund record.
-  async cancel(customerId: string, bookingId: string, body: any) {
+  async cancelPreview(customerId: string, bookingId: string, now?: Date) {
     const booking = await this.prisma.booking.findUnique({
       where: { id: bookingId },
-      include: { payments: true, listing: true },
+      include: { payments: true },
     });
-    if (!booking || booking.customerId !== customerId) {
-      throw new BadRequestException('Booking not found');
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+    if (booking.customerId !== customerId) {
+      throw new ForbiddenException(
+        'Only the booking owner can view cancellation details',
+      );
     }
     if (!['pending_payment', 'confirmed'].includes(booking.status)) {
       throw new BadRequestException('Booking cannot be cancelled');
     }
-    const paid = booking.status === 'confirmed';
-    const hoursToStart = booking.startDate
-      ? (booking.startDate.getTime() - Date.now()) / 3_600_000
-      : Number.POSITIVE_INFINITY;
-    const refundPercent = !paid
-      ? 0
-      : hoursToStart >= 72
-        ? 100
-        : hoursToStart >= 24
-          ? 50
-          : 0;
-    const total = Number(booking.totalAmount);
-    const refundAmount = Math.round(total * refundPercent) / 100;
+
+    const heldPayments = booking.payments.filter(
+      (p) => p.status === 'held_in_escrow',
+    );
+    const escrowAmount = heldPayments.reduce(
+      (sum, p) => sum + Number(p.escrowAmount ?? p.amount),
+      0,
+    );
+    const paid = booking.status === 'confirmed' && heldPayments.length > 0;
+    const settlement = calculateCancellationSettlement({
+      paid,
+      escrowAmount,
+      startDate: booking.startDate,
+      now,
+    });
+
+    return {
+      bookingId: booking.id,
+      ...settlement,
+      currency: booking.currency,
+    };
+  }
+
+  // Cancellation policy (approved 2026-12-28):
+  // >72h before start -> 100% refund, 24..72h -> 50% refund, <24h -> 0% refund.
+  // Refund + providerReleasedAmount === escrowAmount. Idempotent against repeats.
+  async cancel(customerId: string, bookingId: string, body: any, now?: Date) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { payments: true, listing: true },
+    });
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+    if (booking.customerId !== customerId) {
+      throw new ForbiddenException(
+        'Only the booking owner can cancel this booking',
+      );
+    }
+    if (!['pending_payment', 'confirmed'].includes(booking.status)) {
+      throw new BadRequestException(
+        'Booking is already cancelled or completed',
+      );
+    }
+
+    const heldPayments = booking.payments.filter(
+      (p) => p.status === 'held_in_escrow',
+    );
+    const escrowAmount = heldPayments.reduce(
+      (sum, p) => sum + Number(p.escrowAmount ?? p.amount),
+      0,
+    );
+    const paid = booking.status === 'confirmed' && heldPayments.length > 0;
+    const settlement = calculateCancellationSettlement({
+      paid,
+      escrowAmount,
+      startDate: booking.startDate,
+      now,
+    });
     const reason =
       typeof body?.reason === 'string' && body.reason.trim()
         ? body.reason.trim().slice(0, 300)
         : 'customer_cancelled';
 
-    if (refundAmount > 0) {
+    if (settlement.refundAmount > 0) {
       await this.prisma.refund.create({
-        data: { bookingId: booking.id, amount: refundAmount, reason },
+        data: {
+          bookingId: booking.id,
+          amount: settlement.refundAmount,
+          reason,
+        },
       });
     }
-    for (const payment of booking.payments) {
-      if (payment.status !== 'held_in_escrow') continue;
+
+    if (settlement.providerReleasedAmount > 0) {
+      await this.prisma.payout.create({
+        data: {
+          userId: booking.listing.sellerId,
+          bookingId: booking.id,
+          amount: settlement.providerReleasedAmount,
+          kind: 'cancellation_compensation',
+          status: 'pending',
+        },
+      });
+    }
+
+    for (const payment of heldPayments) {
       await this.prisma.payment.update({
         where: { id: payment.id },
-        data: { status: 'refunded' },
+        data: {
+          status: settlement.refundPercent === 100 ? 'refunded' : 'released',
+        },
       });
-      // The non-refunded share of the escrow compensates the seller.
-      const sellerShare =
-        Math.round(Number(payment.escrowAmount) * (100 - refundPercent)) / 100;
-      if (sellerShare > 0) {
-        await this.prisma.payout.create({
-          data: {
-            userId: booking.listing.sellerId,
-            bookingId: booking.id,
-            amount: sellerShare,
-            kind: 'cancellation_compensation',
-            status: 'pending',
-          },
-        });
-      }
     }
-    const status = refundPercent === 100 ? 'refunded' : 'cancelled';
+
     await this.prisma.booking.update({
       where: { id: booking.id },
-      data: { status },
+      data: { status: 'cancelled' },
     });
+
     return {
       bookingId: booking.id,
-      status,
-      refundPercent,
-      refundAmount,
+      status: 'cancelled',
+      escrowAmount: settlement.escrowAmount,
+      hoursRemaining: settlement.hoursRemaining,
+      refundPercent: settlement.refundPercent,
+      refundAmount: settlement.refundAmount,
+      providerReleasedAmount: settlement.providerReleasedAmount,
       currency: booking.currency,
     };
   }

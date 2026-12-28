@@ -1,9 +1,11 @@
 import '../../../core/api.dart';
+import '../domain/cancel_preview.dart';
 
 /// Repository interface (DIP): presentation/application depend on this,
 /// never on the API directly. Repositories are the only layer calling Api.
 abstract interface class BookingsRepository {
   Future<List<dynamic>> mine();
+  Future<CancelPreview> cancelPreview(String bookingId);
   Future<Map<String, dynamic>> cancel(String bookingId);
   Future<Map<String, dynamic>> create({
     required String listingId,
@@ -19,6 +21,12 @@ class ApiBookingsRepository implements BookingsRepository {
 
   @override
   Future<List<dynamic>> mine() => Api.myBookings();
+
+  @override
+  Future<CancelPreview> cancelPreview(String bookingId) async {
+    final json = await Api.cancelPreview(bookingId);
+    return CancelPreview.fromJson(json);
+  }
 
   @override
   Future<Map<String, dynamic>> cancel(String bookingId) =>

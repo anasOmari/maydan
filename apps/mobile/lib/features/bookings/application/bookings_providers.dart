@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/bookings_repository.dart';
+import '../domain/booking_status.dart';
+import '../domain/cancel_preview.dart';
 
 final bookingsRepositoryProvider = Provider<BookingsRepository>(
   (ref) => const ApiBookingsRepository(),
@@ -35,14 +37,28 @@ class CancelNotifier extends Notifier<CancelState> {
   @override
   CancelState build() => const CancelState();
 
+  Future<CancelPreview?> previewCancel(String bookingId) async {
+    state = state.copyWith(busyId: bookingId, clearError: true);
+    try {
+      final preview =
+          await ref.read(bookingsRepositoryProvider).cancelPreview(bookingId);
+      state = state.copyWith(clearBusy: true);
+      return preview;
+    } catch (e) {
+      state = state.copyWith(clearBusy: true, error: '$e');
+      return null;
+    }
+  }
+
   Future<bool> cancel(String bookingId) async {
     state = state.copyWith(busyId: bookingId, clearError: true);
     try {
       final res = await ref.read(bookingsRepositoryProvider).cancel(bookingId);
+      final statusLabel = BookingStatus.labelFromApi('${res['status'] ?? ''}');
       state = state.copyWith(
         clearBusy: true,
         lastResult:
-            'الحالة: ${res['status']} — الاسترداد ${res['refundPercent']}% '
+            'الحالة: $statusLabel — الاسترداد ${res['refundPercent']}% '
             '(${res['refundAmount']} ${res['currency'] ?? 'JOD'})',
       );
       ref.invalidate(myBookingsProvider);

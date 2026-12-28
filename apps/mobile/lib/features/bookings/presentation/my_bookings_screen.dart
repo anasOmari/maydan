@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/theme/app_theme.dart';
 import '../application/bookings_providers.dart';
 import '../domain/booking_status.dart';
+import '../domain/cancel_preview.dart';
 
 class MyBookingsScreen extends ConsumerWidget {
   const MyBookingsScreen({super.key});
@@ -11,15 +13,25 @@ class MyBookingsScreen extends ConsumerWidget {
     WidgetRef ref,
     String bookingId,
   ) async {
+    final preview =
+        await ref.read(cancelProvider.notifier).previewCancel(bookingId);
+    if (!context.mounted) return;
+    if (preview == null) {
+      final err = ref.read(cancelProvider).error ?? 'تعذر جلب تفاصيل الإلغاء';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+      return;
+    }
+
+    final dialogBody = preview.paid
+        ? 'نسبة الاسترداد المتوقعة: ${preview.refundPercent}%\n'
+            'مبلغ الاسترداد المتوقع: ${preview.refundAmount} ${preview.currency}'
+        : 'هذا الحجز غير مدفوع وسيتم إلغاؤه بدون مبلغ استرداد.';
+
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('إلغاء الحجز؟'),
-        content: const Text(
-          'سياسة الإلغاء: استرداد 100% قبل 72 ساعة من البدء، '
-          '50% بين 24 و72 ساعة، وبدون استرداد قبل أقل من 24 ساعة. '
-          'الحجز غير المدفوع يُلغى بدون أي مبلغ.',
-        ),
+        title: const Text('تأكيد إلغاء الحجز'),
+        content: Text(dialogBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -38,7 +50,8 @@ class MyBookingsScreen extends ConsumerWidget {
     final state = ref.read(cancelProvider);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(done ? (state.lastResult ?? 'تم الإلغاء') : '${state.error}'),
+        content:
+            Text(done ? (state.lastResult ?? 'تم الإلغاء') : '${state.error}'),
       ),
     );
   }
@@ -52,16 +65,19 @@ class MyBookingsScreen extends ConsumerWidget {
       body: bookings.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('صار خطأ: $e'),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: () => ref.invalidate(myBookingsProvider),
-                child: const Text('حاول مرة ثانية'),
-              ),
-            ],
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('صار خطأ: $e', textAlign: TextAlign.center),
+                const SizedBox(height: AppSpacing.md),
+                FilledButton(
+                  onPressed: () => ref.invalidate(myBookingsProvider),
+                  child: const Text('حاول مرة ثانية'),
+                ),
+              ],
+            ),
           ),
         ),
         data: (items) {
@@ -69,18 +85,20 @@ class MyBookingsScreen extends ConsumerWidget {
             return const Center(child: Text('لسا ما عندك حجوزات.'));
           }
           return ListView.separated(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(AppSpacing.md),
             itemCount: items.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 12),
+            separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.md),
             itemBuilder: (context, i) {
-              final b = items[i] as Map<String, dynamic>;
+              final b = Map<String, dynamic>.from(items[i] as Map);
               final listing = (b['listing'] as Map?) ?? const {};
               final status = '${b['status'] ?? ''}';
+              final currency = '${b['currency'] ?? 'JOD'}';
               final cancellable = BookingStatus.cancellableFromApi(status);
+              final refunded = recordedRefundAmount(b);
               final busy = cancelState.busyId == '${b['id']}';
               return Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(AppSpacing.md),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -89,16 +107,26 @@ class MyBookingsScreen extends ConsumerWidget {
                               fontSize: 17, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 6),
                       Text('الحالة: ${BookingStatus.labelFromApi(status)}'),
-                      Text('المبلغ: ${b['totalAmount']} ${b['currency'] ?? 'JOD'}'),
+                      Text('المبلغ: ${b['totalAmount']} $currency'),
                       if (b['startDate'] != null)
                         Text('البدء: ${'${b['startDate']}'.split('T').first}'),
+                      if (status == BookingStatus.cancelled.apiValue ||
+                          refunded > 0)
+                        Text(
+                          'الاسترداد المسجّل: $refunded $currency',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
                       if (cancellable) ...[
-                        const SizedBox(height: 12),
-                        OutlinedButton(
-                          onPressed: busy
-                              ? null
-                              : () => _confirmCancel(context, ref, '${b['id']}'),
-                          child: Text(busy ? 'جاري الإلغاء...' : 'إلغاء الحجز'),
+                        const SizedBox(height: AppSpacing.md),
+                        SizedBox(
+                          height: 48,
+                          child: OutlinedButton(
+                            onPressed: busy
+                                ? null
+                                : () =>
+                                    _confirmCancel(context, ref, '${b['id']}'),
+                            child: Text(busy ? 'جاري التحميل...' : 'إلغاء الحجز'),
+                          ),
                         ),
                       ],
                     ],

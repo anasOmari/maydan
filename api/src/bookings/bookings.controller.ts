@@ -41,6 +41,11 @@ export class BookingsController {
     return this.bookings.completeDelegateTask(req.user.sub, id);
   }
 
+  @Get(':id/cancel-preview')
+  cancelPreview(@Req() req: any, @Param('id') id: string) {
+    return this.bookings.cancelPreview(req.user.sub, id);
+  }
+
   @Post(':id/cancel')
   cancel(@Req() req: any, @Param('id') id: string, @Body() body: any) {
     return this.bookings.cancel(req.user.sub, id, body);

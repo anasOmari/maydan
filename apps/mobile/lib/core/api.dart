@@ -200,6 +200,14 @@ class Api {
     return _decode(res, 'Submit KYC document');
   }
 
+  static Future<Map<String, dynamic>> cancelPreview(String bookingId) async {
+    final res = await http.get(
+      Uri.parse('$baseUrl/bookings/$bookingId/cancel-preview'),
+      headers: _headers,
+    );
+    return _decode(res, 'Cancel preview');
+  }
+
   static Future<Map<String, dynamic>> cancelBooking(String bookingId) async {
     final res = await http.post(
       Uri.parse('$baseUrl/bookings/$bookingId/cancel'),
