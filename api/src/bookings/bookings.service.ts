@@ -18,6 +18,11 @@ import {
   parseBookingRequest,
 } from './booking-overlap.policy.js';
 import { DISPUTE_ALLOWED_BOOKING_STATUSES } from './dispute.policy.js';
+import {
+  BOOKING_EXPIRED_MESSAGE_AR,
+  isStalePending,
+  stalePendingWhere,
+} from './booking-expiry.policy.js';
 
 @Injectable()
 export class BookingsService {
@@ -51,6 +56,15 @@ export class BookingsService {
       if (listing.sellerId === customerId) {
         throw new BadRequestException('Cannot book your own listing');
       }
+      // T49: lazy expiry under the same listing lock — stale unpaid
+      // bookings for this listing release their dates before the
+      // overlap check, so an abandoned checkout cannot block anyone.
+      // Conditional updateMany: only still-pending, older-than-TTL
+      // rows move; a concurrently confirmed booking is untouched.
+      await tx.booking.updateMany({
+        where: stalePendingWhere(now, { listingId: listing.id }),
+        data: { status: 'cancelled' },
+      });
       if (request.dates) {
         const conflict = await tx.booking.findFirst({
           where: blockingOverlapWhere(listing.id, request.dates),
@@ -77,7 +91,27 @@ export class BookingsService {
     });
   }
 
-  async mine(customerId: string) {
+  /**
+   * T49: expire every stale pending_payment booking (optionally
+   * scoped). Idempotent: the conditional update only matches rows
+   * still pending and older than the TTL, so repeats are no-ops and
+   * paid/confirmed/in_progress/disputed rows never move. Returns how
+   * many bookings expired. No refund/payout rows: nothing was paid.
+   */
+  async expireStalePendingBookings(
+    now: Date = new Date(),
+    scope: Record<string, unknown> = {},
+  ): Promise<number> {
+    const result = await this.prisma.booking.updateMany({
+      where: stalePendingWhere(now, scope),
+      data: { status: 'cancelled' },
+    });
+    return result.count;
+  }
+
+  async mine(customerId: string, now: Date = new Date()) {
+    // T49: never show the owner a dead checkout as still payable.
+    await this.expireStalePendingBookings(now, { customerId });
     return this.prisma.booking.findMany({
       where: { customerId },
       orderBy: { createdAt: 'desc' },
@@ -97,6 +131,25 @@ export class BookingsService {
       throw new ForbiddenException(
         'Only the booking owner can view cancellation details',
       );
+    }
+    // T49: an expired checkout is already cancelled; say so in Arabic
+    // instead of quoting a cancellation settlement for it.
+    const at = now ?? new Date();
+    if (isStalePending(booking.status, booking.createdAt, at)) {
+      const expiredCount = await this.expireStalePendingBookings(at, {
+        id: booking.id,
+      });
+      if (expiredCount === 0) {
+        // Confirmed by an in-TTL payment first; not an expiry.
+        const current = await this.prisma.booking.findUnique({
+          where: { id: booking.id },
+          select: { status: true },
+        });
+        if (current && current.status !== 'cancelled') {
+          throw new BadRequestException('Booking cannot be cancelled');
+        }
+      }
+      throw new BadRequestException(BOOKING_EXPIRED_MESSAGE_AR);
     }
     if (!['pending_payment', 'confirmed'].includes(booking.status)) {
       throw new BadRequestException('Booking cannot be cancelled');
@@ -139,6 +192,24 @@ export class BookingsService {
       throw new ForbiddenException(
         'Only the booking owner can cancel this booking',
       );
+    }
+    // T49: already expired by age — persist the expiry, no settlement.
+    const at = now ?? new Date();
+    if (isStalePending(booking.status, booking.createdAt, at)) {
+      const expiredCount = await this.expireStalePendingBookings(at, {
+        id: booking.id,
+      });
+      if (expiredCount === 0) {
+        // Confirmed by an in-TTL payment first; not an expiry.
+        const current = await this.prisma.booking.findUnique({
+          where: { id: booking.id },
+          select: { status: true },
+        });
+        if (current && current.status !== 'cancelled') {
+          throw new BadRequestException('Booking cannot be cancelled');
+        }
+      }
+      throw new BadRequestException(BOOKING_EXPIRED_MESSAGE_AR);
     }
     if (!['pending_payment', 'confirmed'].includes(booking.status)) {
       throw new BadRequestException(

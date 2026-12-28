@@ -6,6 +6,10 @@ import {
 } from '@nestjs/common';
 import { ListingStatus } from '@prisma/client';
 import {
+  PENDING_PAYMENT_TTL_MINUTES,
+  stalePendingWhere,
+} from '../bookings/booking-expiry.policy.js';
+import {
   isValidDisputeDecision,
   resolveDisputeSettlement,
 } from '../bookings/dispute.policy.js';
@@ -36,6 +40,33 @@ export class AdminService {
       where: { userId, role: { code: 'admin' } },
     });
     if (!row) throw new ForbiddenException('Admin only');
+  }
+
+  /**
+   * T49: manual sweep for stale pending_payment bookings, for when no
+   * lazy path (create/mine/pay) has touched them. Same conditional
+   * policy as everywhere else; idempotent, audited with the count.
+   */
+  async expireStalePendingBookings(adminId: string, now: Date = new Date()) {
+    await this.requireAdmin(adminId);
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.booking.updateMany({
+        where: stalePendingWhere(now),
+        data: { status: 'cancelled' },
+      });
+      await tx.adminAuditLog.create({
+        data: {
+          adminId,
+          action: 'booking.expire_stale_pending',
+          entity: 'booking',
+          details: {
+            expiredCount: result.count,
+            ttlMinutes: PENDING_PAYMENT_TTL_MINUTES,
+          },
+        },
+      });
+      return { expiredCount: result.count };
+    });
   }
 
   async pendingListings(adminId: string) {

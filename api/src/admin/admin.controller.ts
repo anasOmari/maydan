@@ -7,6 +7,11 @@ import { AdminService } from './admin.service.js';
 export class AdminController {
   constructor(private admin: AdminService) {}
 
+  @Post('bookings/expire-stale')
+  expireStalePendingBookings(@Req() req: any) {
+    return this.admin.expireStalePendingBookings(req.user.sub);
+  }
+
   @Get('listings/pending')
   pending(@Req() req: any) {
     return this.admin.pendingListings(req.user.sub);

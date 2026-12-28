@@ -1,3 +1,9 @@
+/// T49: shown when a pending_payment booking outlived its payment
+/// window and was expired server-side (status becomes cancelled,
+/// label ملغي). Mirrors BOOKING_EXPIRED_MESSAGE_AR in the API policy.
+const bookingExpiredMessageAr =
+    'انتهت مهلة دفع هذا الحجز وتم إلغاؤه وتحرير التواريخ، يمكنك إنشاء حجز جديد';
+
 enum BookingStatus {
   pendingPayment('pending_payment', 'بانتظار الدفع', true, false),
   confirmed('confirmed', 'مؤكد', true, true),

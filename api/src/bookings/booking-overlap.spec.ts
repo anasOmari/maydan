@@ -70,9 +70,29 @@ function makeHarness() {
             b.endDate > where.endDate.gt,
         ) ?? null,
       create: async ({ data }: any) => {
-        const booking = { id: `b-${state.bookings.length + 1}`, ...data };
+        const booking = {
+          id: `b-${state.bookings.length + 1}`,
+          createdAt: now,
+          ...data,
+        };
         state.bookings.push(booking);
         return booking;
+      },
+      // T49 lazy expiry inside create(): honor status + createdAt lt.
+      updateMany: async ({ where, data }: any) => {
+        let count = 0;
+        for (const b of state.bookings) {
+          if (
+            b.listingId === where.listingId &&
+            b.status === where.status &&
+            b.createdAt instanceof Date &&
+            b.createdAt < where.createdAt.lt
+          ) {
+            Object.assign(b, data);
+            count += 1;
+          }
+        }
+        return { count };
       },
     },
   };
