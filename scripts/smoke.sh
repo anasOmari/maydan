@@ -45,4 +45,8 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: applica
 if [ "${code}" = 401 ]; then echo "OK: add role without token rejected -> ${code}"; else echo "FAIL: add role without token -> ${code} (expected 401)"; fail=1; fi
 code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/kyc/documents")"
 if [ "${code}" = 401 ]; then echo "OK: KYC submit without token rejected -> ${code}"; else echo "FAIL: KYC submit without token -> ${code} (expected 401)"; fail=1; fi
+# T60-T62: push-token / review / complete guards reject unauthenticated
+# calls (caps, rating bounds, atomic settlement need auth+DB, unit tests).
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/notifications/push-token")"
+if [ "${code}" = 401 ]; then echo "OK: push token without token rejected -> ${code}"; else echo "FAIL: push token without token -> ${code} (expected 401)"; fail=1; fi
 [ "${fail}" = 0 ] && echo "OK: smoke passed (${base})" || { echo "FAIL: smoke"; exit 1; }

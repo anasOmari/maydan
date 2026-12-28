@@ -8,7 +8,23 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
+import { evaluateContactText } from '../core/contact-leak.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  COMPLETION_DISPUTED_MESSAGE_AR,
+  COMPLETION_FORBIDDEN_MESSAGE_AR,
+  COMPLETION_NOT_FOUND_MESSAGE_AR,
+  COMPLETION_STATE_MESSAGE_AR,
+  isCompletableStatus,
+} from './booking-completion.policy.js';
+import {
+  parseReview,
+  REVIEW_BOOKING_NOT_FOUND_MESSAGE_AR,
+  REVIEW_CONTACT_MESSAGE_AR,
+  REVIEW_DUPLICATE_MESSAGE_AR,
+  REVIEW_NOT_COMPLETED_MESSAGE_AR,
+  REVIEW_RATING_MESSAGE_AR,
+} from './review.policy.js';
 import { calculateCancellationSettlement } from './cancellation.calculator.js';
 import {
   calculateTourismDelegateSplit,
@@ -427,29 +443,11 @@ export class BookingsService {
   }
 
   async completeDelegateTask(delegateUserId: string, bookingId: string) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: { payments: true, listing: true },
-    });
-    if (!booking) {
-      throw new NotFoundException('Booking not found');
-    }
-    if (booking.delegateId !== delegateUserId) {
-      throw new ForbiddenException(
-        'Only the assigned delegate can complete this task',
-      );
-    }
-    if (booking.status === 'disputed') {
-      throw new BadRequestException(
-        'Cannot complete a booking with an open dispute',
-      );
-    }
-    if (!['confirmed', 'in_progress'].includes(booking.status)) {
-      throw new BadRequestException(
-        'Task cannot be completed in its current status',
-      );
-    }
-    return this.settleCompletedBooking(booking);
+    return this.settleCompletedBooking(bookingId, (booking) => {
+      if (booking.delegateId !== delegateUserId) {
+        throw new ForbiddenException(COMPLETION_FORBIDDEN_MESSAGE_AR);
+      }
+    }, delegateUserId);
   }
 
   async openDispute(actorId: string, bookingId: string, body: any) {
@@ -459,184 +457,225 @@ export class BookingsService {
       throw new BadRequestException('Dispute reason must be at least 5 characters');
     }
 
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: { listing: true, payments: true },
-    });
-    if (!booking) {
-      throw new NotFoundException('Booking not found');
-    }
+    // T62: same booking row lock as completion, so dispute vs
+    // complete serialize and escrow cannot release under a dispute.
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${bookingId}::uuid FOR UPDATE`;
+      const booking = await tx.booking.findUnique({
+        where: { id: bookingId },
+        include: { listing: true, payments: true },
+      });
+      if (!booking) {
+        throw new NotFoundException('Booking not found');
+      }
 
-    const isCustomer = booking.customerId === actorId;
-    const isProvider = booking.listing.sellerId === actorId;
-    if (!isCustomer && !isProvider) {
-      throw new ForbiddenException(
-        'Only a booking party can open a dispute',
+      const isCustomer = booking.customerId === actorId;
+      const isProvider = booking.listing.sellerId === actorId;
+      if (!isCustomer && !isProvider) {
+        throw new ForbiddenException(
+          'Only a booking party can open a dispute',
+        );
+      }
+
+      if (booking.status === 'disputed') {
+        throw new BadRequestException('Dispute already open for this booking');
+      }
+      if (
+        !DISPUTE_ALLOWED_BOOKING_STATUSES.includes(
+          booking.status as (typeof DISPUTE_ALLOWED_BOOKING_STATUSES)[number],
+        )
+      ) {
+        throw new BadRequestException(
+          'Dispute can only be opened on a paid active booking',
+        );
+      }
+
+      const heldPayments = booking.payments.filter(
+        (p) => p.status === 'held_in_escrow',
       );
-    }
-
-    if (booking.status === 'disputed') {
-      throw new BadRequestException('Dispute already open for this booking');
-    }
-    if (
-      !DISPUTE_ALLOWED_BOOKING_STATUSES.includes(
-        booking.status as (typeof DISPUTE_ALLOWED_BOOKING_STATUSES)[number],
-      )
-    ) {
-      throw new BadRequestException(
-        'Dispute can only be opened on a paid active booking',
+      const escrowAmount = heldPayments.reduce(
+        (sum, p) => sum + Number(p.escrowAmount ?? p.amount),
+        0,
       );
-    }
+      if (heldPayments.length === 0 || escrowAmount <= 0) {
+        throw new BadRequestException('No held escrow found for this booking');
+      }
 
-    const heldPayments = booking.payments.filter(
-      (p) => p.status === 'held_in_escrow',
-    );
-    const escrowAmount = heldPayments.reduce(
-      (sum, p) => sum + Number(p.escrowAmount ?? p.amount),
-      0,
-    );
-    if (heldPayments.length === 0 || escrowAmount <= 0) {
-      throw new BadRequestException('No held escrow found for this booking');
-    }
+      const claimed = await tx.booking.updateMany({
+        where: { id: booking.id, status: booking.status },
+        data: { status: 'disputed' },
+      });
+      if (claimed.count !== 1) {
+        throw new ConflictException(COMPLETION_STATE_MESSAGE_AR);
+      }
 
-    await this.prisma.booking.update({
-      where: { id: booking.id },
-      data: { status: 'disputed' },
-    });
-
-    await this.prisma.adminAuditLog.create({
-      data: {
-        adminId: actorId,
-        action: 'dispute.opened',
-        entity: 'booking_dispute',
-        entityId: booking.id,
-        details: {
-          reason,
-          openedBy: actorId,
-          party: isCustomer ? 'customer' : 'provider',
-          escrowAmount,
-          openedAt: new Date().toISOString(),
+      await tx.adminAuditLog.create({
+        data: {
+          adminId: actorId,
+          action: 'dispute.opened',
+          entity: 'booking_dispute',
+          entityId: booking.id,
+          details: {
+            reason,
+            openedBy: actorId,
+            party: isCustomer ? 'customer' : 'provider',
+            escrowAmount,
+            openedAt: new Date().toISOString(),
+          },
         },
-      },
-    });
-
-    return {
-      bookingId: booking.id,
-      status: 'disputed',
-      escrowAmount,
-      currency: booking.currency,
-      reason,
-    };
-  }
-
-  async complete(customerId: string, bookingId: string) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: { payments: true, listing: true },
-    });
-    if (!booking || booking.customerId !== customerId) {
-      throw new BadRequestException('Booking not found');
-    }
-    if (booking.status === 'disputed') {
-      throw new BadRequestException(
-        'Cannot complete a booking with an open dispute',
-      );
-    }
-    if (!['confirmed', 'in_progress'].includes(booking.status)) {
-      throw new BadRequestException('Booking is not confirmed');
-    }
-    return this.settleCompletedBooking(booking);
-  }
-
-  private async settleCompletedBooking(booking: {
-    id: string;
-    delegateId: string | null;
-    currency: string;
-    listing: { sellerId: string; section: string };
-    payments: Array<{
-      id: string;
-      status: string;
-      amount: any;
-      escrowAmount: any;
-    }>;
-  }) {
-    await this.prisma.booking.update({
-      where: { id: booking.id },
-      data: { status: 'completed' },
-    });
-
-    let settlement: TourismDelegateSplit | null = null;
-
-    for (const payment of booking.payments) {
-      if (payment.status !== 'held_in_escrow') continue;
-      await this.prisma.payment.update({
-        where: { id: payment.id },
-        data: { status: 'released' },
       });
 
-      const grossAmount = Number(payment.amount);
-      const netAmount = Number(payment.escrowAmount ?? payment.amount);
-
-      if (booking.listing.section === 'tourism' && booking.delegateId) {
-        settlement = calculateTourismDelegateSplit({ grossAmount, netAmount });
-        await this.prisma.payout.create({
-          data: {
-            userId: booking.delegateId,
-            bookingId: booking.id,
-            amount: settlement.delegateCommission,
-            kind: 'delegate_commission',
-            status: 'pending',
-          },
-        });
-        await this.prisma.payout.create({
-          data: {
-            userId: booking.listing.sellerId,
-            bookingId: booking.id,
-            amount: settlement.officeRemainder,
-            kind: 'tourism_office_net',
-            status: 'pending',
-          },
-        });
-      } else {
-        await this.prisma.payout.create({
-          data: {
-            userId: booking.listing.sellerId,
-            bookingId: booking.id,
-            amount: netAmount,
-            kind: 'booking_escrow',
-            status: 'pending',
-          },
-        });
+      return {
+        bookingId: booking.id,
+        status: 'disputed',
+        escrowAmount,
+        currency: booking.currency,
+        reason,
+      };
+    });
+  }
+  async complete(customerId: string, bookingId: string) {
+    return this.settleCompletedBooking(bookingId, (booking) => {
+      if (booking.customerId !== customerId) {
+        throw new NotFoundException(COMPLETION_NOT_FOUND_MESSAGE_AR);
       }
-    }
-
-    return {
-      bookingId: booking.id,
-      status: 'completed',
-      escrow: 'released',
-      ...(settlement
-        ? { settlement: { ...settlement, currency: booking.currency } }
-        : {}),
-    };
+    }, customerId);
   }
 
-  async review(customerId: string, bookingId: string, body: any) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
+  /**
+   * T62: completion + escrow release + payouts in ONE transaction
+   * holding the booking row lock, re-reading state after the lock.
+   * Concurrent complete calls (customer + delegate, double tap)
+   * serialize: exactly one settles, the other gets Arabic 409 and
+   * writes zero payouts. Each held payment is claimed with a
+   * conditional updateMany before its payout is created.
+   */
+  private async settleCompletedBooking(
+    bookingId: string,
+    authorize: (booking: any) => void,
+    actorId: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${bookingId}::uuid FOR UPDATE`;
+      const booking = await tx.booking.findUnique({
+        where: { id: bookingId },
+        include: { payments: true, listing: true },
+      });
+      if (!booking) throw new NotFoundException(COMPLETION_NOT_FOUND_MESSAGE_AR);
+      authorize(booking);
+      const actor = await tx.user.findUnique({
+        where: { id: actorId },
+        select: { isActive: true, deletedAt: true },
+      });
+      if (!actor || actor.deletedAt !== null) {
+        throw new NotFoundException(COMPLETION_NOT_FOUND_MESSAGE_AR);
+      }
+      if (!actor.isActive) throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+      if (booking.status === 'disputed') {
+        throw new ConflictException(COMPLETION_DISPUTED_MESSAGE_AR);
+      }
+      if (!isCompletableStatus(booking.status)) {
+        throw new ConflictException(COMPLETION_STATE_MESSAGE_AR);
+      }
+      const claimed = await tx.booking.updateMany({
+        where: { id: booking.id, status: booking.status },
+        data: { status: 'completed' },
+      });
+      if (claimed.count !== 1) {
+        throw new ConflictException(COMPLETION_STATE_MESSAGE_AR);
+      }
+      let settlement: TourismDelegateSplit | null = null;
+      for (const payment of booking.payments) {
+        if (payment.status !== 'held_in_escrow') continue;
+        const released = await tx.payment.updateMany({
+          where: { id: payment.id, status: 'held_in_escrow' },
+          data: { status: 'released' },
+        });
+        if (released.count !== 1) continue;
+        const grossAmount = Number(payment.amount);
+        const netAmount = Number(payment.escrowAmount ?? payment.amount);
+        if (booking.listing.section === 'tourism' && booking.delegateId) {
+          settlement = calculateTourismDelegateSplit({ grossAmount, netAmount });
+          await tx.payout.create({
+            data: {
+              userId: booking.delegateId,
+              bookingId: booking.id,
+              amount: settlement.delegateCommission,
+              kind: 'delegate_commission',
+              status: 'pending',
+            },
+          });
+          await tx.payout.create({
+            data: {
+              userId: booking.listing.sellerId,
+              bookingId: booking.id,
+              amount: settlement.officeRemainder,
+              kind: 'tourism_office_net',
+              status: 'pending',
+            },
+          });
+        } else {
+          await tx.payout.create({
+            data: {
+              userId: booking.listing.sellerId,
+              bookingId: booking.id,
+              amount: netAmount,
+              kind: 'booking_escrow',
+              status: 'pending',
+            },
+          });
+        }
+      }
+      return {
+        bookingId: booking.id,
+        status: 'completed',
+        escrow: 'released',
+        ...(settlement
+          ? { settlement: { ...settlement, currency: booking.currency } }
+          : {}),
+      };
     });
-    if (!booking || booking.customerId !== customerId) {
-      throw new BadRequestException('Booking not found');
+  }
+
+  /**
+   * T61 guards: integer rating 1-5, bounded comment with no contact
+   * leak, completed booking only, banned reviewer refused, and a
+   * second review is Arabic 409 (not a unique-key 500) under the
+   * booking row lock.
+   */
+  async review(customerId: string, bookingId: string, body: any) {
+    const parsed = parseReview(body);
+    if (!parsed) throw new BadRequestException(REVIEW_RATING_MESSAGE_AR);
+    if (parsed.comment && evaluateContactText(parsed.comment).flagged) {
+      throw new BadRequestException(REVIEW_CONTACT_MESSAGE_AR);
     }
-    if (booking.status !== 'completed') {
-      throw new BadRequestException('Review only after completion');
-    }
-    return this.prisma.review.create({
-      data: {
-        bookingId,
-        customerId,
-        rating: body.rating,
-        comment: body.comment || null,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${bookingId}::uuid FOR UPDATE`;
+      const booking = await tx.booking.findUnique({ where: { id: bookingId } });
+      if (!booking || booking.customerId !== customerId) {
+        throw new NotFoundException(REVIEW_BOOKING_NOT_FOUND_MESSAGE_AR);
+      }
+      const reviewer = await tx.user.findUnique({
+        where: { id: customerId },
+        select: { isActive: true, deletedAt: true },
+      });
+      if (!reviewer || reviewer.deletedAt !== null) {
+        throw new NotFoundException(REVIEW_BOOKING_NOT_FOUND_MESSAGE_AR);
+      }
+      if (!reviewer.isActive) throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+      if (booking.status !== 'completed') {
+        throw new ConflictException(REVIEW_NOT_COMPLETED_MESSAGE_AR);
+      }
+      const existing = await tx.review.findUnique({ where: { bookingId } });
+      if (existing) throw new ConflictException(REVIEW_DUPLICATE_MESSAGE_AR);
+      return tx.review.create({
+        data: {
+          bookingId,
+          customerId,
+          rating: parsed.rating,
+          comment: parsed.comment,
+        },
+      });
     });
   }
 }

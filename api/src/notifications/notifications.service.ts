@@ -1,8 +1,22 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { FcmService } from './fcm.service.js';
-
-const ALLOWED_PLATFORMS = new Set(['android', 'ios', 'web']);
+import {
+  isAtPushTokenLimit,
+  MAX_PUSH_TOKENS_PER_USER,
+  parsePushToken,
+  PUSH_TOKEN_INVALID_MESSAGE_AR,
+  PUSH_TOKEN_LIMIT_MESSAGE_AR,
+  PUSH_TOKEN_OWNED_MESSAGE_AR,
+  PUSH_USER_NOT_FOUND_MESSAGE_AR,
+} from './push-token.policy.js';
 
 @Injectable()
 export class NotificationsService {
@@ -12,14 +26,22 @@ export class NotificationsService {
   ) {}
 
   async create(userId: string, type: string, title: string, body: string) {
+    const recipient = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { isActive: true, deletedAt: true },
+    });
+    // T60: never notify (or fan out FCM to) banned/deleted/missing users.
+    if (!recipient || !recipient.isActive || recipient.deletedAt !== null) {
+      return null;
+    }
     const notification = await this.prisma.notification.create({
       data: { userId, type, title, body },
     });
-
     if (this.fcm.isConfigured) {
       const tokens = await this.prisma.pushToken.findMany({
         where: { userId },
         select: { token: true },
+        take: MAX_PUSH_TOKENS_PER_USER,
       });
       await Promise.allSettled(
         tokens.map((t) =>
@@ -32,7 +54,6 @@ export class NotificationsService {
         ),
       );
     }
-
     return notification;
   }
 
@@ -51,20 +72,45 @@ export class NotificationsService {
     });
   }
 
-  async registerPushToken(userId: string, token: string, platform: string) {
-    const cleanToken = typeof token === 'string' ? token.trim() : '';
-    const cleanPlatform =
-      typeof platform === 'string' ? platform.trim().toLowerCase() : '';
-    if (cleanToken.length < 10) {
-      throw new BadRequestException('Invalid push token');
-    }
-    if (!ALLOWED_PLATFORMS.has(cleanPlatform)) {
-      throw new BadRequestException('Platform must be android, ios, or web');
-    }
-    return this.prisma.pushToken.upsert({
-      where: { token: cleanToken },
-      update: { userId, platform: cleanPlatform },
-      create: { userId, token: cleanToken, platform: cleanPlatform },
+  /**
+   * T60 guards: active user only, bounded token, per-user device cap,
+   * and a token registered to another account is never stolen by
+   * upsert. User row locked so concurrent registrations cannot both
+   * pass the cap.
+   */
+  async registerPushToken(userId: string, token: unknown, platform: unknown) {
+    const parsed = parsePushToken(token, platform);
+    if (!parsed) throw new BadRequestException(PUSH_TOKEN_INVALID_MESSAGE_AR);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'push-token:' + parsed.token}))`;
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: { isActive: true, deletedAt: true },
+      });
+      if (!user || user.deletedAt !== null) {
+        throw new NotFoundException(PUSH_USER_NOT_FOUND_MESSAGE_AR);
+      }
+      if (!user.isActive) throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+      const existing = await tx.pushToken.findUnique({
+        where: { token: parsed.token },
+      });
+      if (existing) {
+        if (existing.userId !== userId) {
+          throw new ForbiddenException(PUSH_TOKEN_OWNED_MESSAGE_AR);
+        }
+        return tx.pushToken.update({
+          where: { token: parsed.token },
+          data: { platform: parsed.platform },
+        });
+      }
+      const count = await tx.pushToken.count({ where: { userId } });
+      if (isAtPushTokenLimit(count)) {
+        throw new HttpException(PUSH_TOKEN_LIMIT_MESSAGE_AR, 429);
+      }
+      return tx.pushToken.create({
+        data: { userId, token: parsed.token, platform: parsed.platform },
+      });
     });
   }
 }
