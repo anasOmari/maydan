@@ -35,8 +35,80 @@ export class BookingsService {
     return this.prisma.booking.findMany({
       where: { customerId },
       orderBy: { createdAt: 'desc' },
-      include: { listing: true },
+      include: { listing: true, refunds: true },
     });
+  }
+
+  // Cancellation policy (approved 2026-12-28): refund 100% when cancelling
+  // 72+ hours before start, 50% between 24 and 72 hours, 0% under 24 hours.
+  // Unpaid bookings (pending_payment) cancel with no refund record.
+  async cancel(customerId: string, bookingId: string, body: any) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { payments: true, listing: true },
+    });
+    if (!booking || booking.customerId !== customerId) {
+      throw new BadRequestException('Booking not found');
+    }
+    if (!['pending_payment', 'confirmed'].includes(booking.status)) {
+      throw new BadRequestException('Booking cannot be cancelled');
+    }
+    const paid = booking.status === 'confirmed';
+    const hoursToStart = booking.startDate
+      ? (booking.startDate.getTime() - Date.now()) / 3_600_000
+      : Number.POSITIVE_INFINITY;
+    const refundPercent = !paid
+      ? 0
+      : hoursToStart >= 72
+        ? 100
+        : hoursToStart >= 24
+          ? 50
+          : 0;
+    const total = Number(booking.totalAmount);
+    const refundAmount = Math.round(total * refundPercent) / 100;
+    const reason =
+      typeof body?.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 300)
+        : 'customer_cancelled';
+
+    if (refundAmount > 0) {
+      await this.prisma.refund.create({
+        data: { bookingId: booking.id, amount: refundAmount, reason },
+      });
+    }
+    for (const payment of booking.payments) {
+      if (payment.status !== 'held_in_escrow') continue;
+      await this.prisma.payment.update({
+        where: { id: payment.id },
+        data: { status: 'refunded' },
+      });
+      // The non-refunded share of the escrow compensates the seller.
+      const sellerShare =
+        Math.round(Number(payment.escrowAmount) * (100 - refundPercent)) / 100;
+      if (sellerShare > 0) {
+        await this.prisma.payout.create({
+          data: {
+            userId: booking.listing.sellerId,
+            bookingId: booking.id,
+            amount: sellerShare,
+            kind: 'cancellation_compensation',
+            status: 'pending',
+          },
+        });
+      }
+    }
+    const status = refundPercent === 100 ? 'refunded' : 'cancelled';
+    await this.prisma.booking.update({
+      where: { id: booking.id },
+      data: { status },
+    });
+    return {
+      bookingId: booking.id,
+      status,
+      refundPercent,
+      refundAmount,
+      currency: booking.currency,
+    };
   }
 
   async complete(customerId: string, bookingId: string) {

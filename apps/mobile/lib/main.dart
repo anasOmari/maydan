@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'core/api.dart';
+import 'features/bookings/presentation/my_bookings_screen.dart';
 import 'features/kyc/presentation/kyc_screen.dart';
 import 'features/listing_details.dart';
 import 'features/login_screen.dart';
@@ -115,6 +116,22 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> openBookings() async {
+    if (Api.token == null || Api.token!.isEmpty) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+      );
+      if (!mounted) return;
+      setState(() {});
+      if (Api.token == null || Api.token!.isEmpty) return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const MyBookingsScreen()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final loggedIn = Api.token != null && Api.token!.isNotEmpty;
@@ -123,6 +140,11 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: const Text('ميدان — خدمات الأردن'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.event_note),
+            tooltip: 'حجوزاتي',
+            onPressed: openBookings,
+          ),
           IconButton(
             icon: const Icon(Icons.verified_user),
             tooltip: 'توثيق الحساب',

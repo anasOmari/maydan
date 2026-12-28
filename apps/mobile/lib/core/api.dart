@@ -157,4 +157,13 @@ class Api {
     );
     return _decode(res, 'Submit KYC document');
   }
+
+  static Future<Map<String, dynamic>> cancelBooking(String bookingId) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/bookings/$bookingId/cancel'),
+      headers: _headers,
+      body: jsonEncode({'reason': 'customer_cancelled'}),
+    );
+    return _decode(res, 'Cancel booking');
+  }
 }
