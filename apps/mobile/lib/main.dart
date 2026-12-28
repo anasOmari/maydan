@@ -1,0 +1,119 @@
+import 'package:material_ui/material_ui.dart';
+import 'core/api.dart';
+import 'features/listing_details.dart';
+
+void main() => runApp(const MaydanApp());
+
+class MaydanApp extends StatelessWidget {
+  const MaydanApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'ميدان',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorSchemeSeed: const Color(0xFF0E7C5B),
+        useMaterial3: true,
+      ),
+      builder: (context, child) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: child!,
+      ),
+      home: const HomeScreen(),
+    );
+  }
+}
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  String section = 'farm';
+  late Future<List<dynamic>> future = Api.listings(section);
+
+  void pick(String s) {
+    setState(() {
+      section = s;
+      future = Api.listings(s);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('ميدان — خدمات الأردن')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                _chip('tourism', 'سياحة'),
+                const SizedBox(width: 8),
+                _chip('farm', 'مزارع'),
+                const SizedBox(width: 8),
+                _chip('market', 'سوق'),
+              ],
+            ),
+          ),
+          Expanded(
+            child: FutureBuilder<List<dynamic>>(
+              future: future,
+              builder: (context, snap) {
+                if (snap.connectionState == ConnectionState.waiting) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (snap.hasError) {
+                  return Center(
+                      child: Text('ما قدرنا نتصل بالسيرفر: ${snap.error}'));
+                }
+                final items = snap.data ?? [];
+                if (items.isEmpty) {
+                  return const Center(
+                      child: Text('لا توجد إعلانات بعد في هذا القسم'));
+                }
+                return ListView.builder(
+                  itemCount: items.length,
+                  itemBuilder: (context, i) {
+                    final it = items[i] as Map;
+                    return Card(
+                      margin: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 6),
+                      child: ListTile(
+                        title: Text('${it['title'] ?? 'بدون عنوان'}'),
+                        subtitle: Text('${it['description'] ?? ''}'),
+                        trailing: Text(
+                          '${it['price']} د.أ',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ListingDetailsScreen(listing: it),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chip(String value, String label) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: section == value,
+      onSelected: (_) => pick(value),
+    );
+  }
+}

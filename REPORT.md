@@ -1,2 +1,2 @@
-DONE taskId=T12
-Flutter mobile app created at apps/mobile with Arabic RTL HomeScreen and Api.listings; flutter analyze (0 issues), flutter test (passed), flutter build web (Built build/web), and API /listings?section=farm verified (2 listings sorted by cheapest: 150, 200 JOD).
+DONE taskId=T13
+Flutter listing details + booking flow built and verified: flutter analyze (0 issues), flutter test (passed), flutter build web (Built build/web). Adjusted api.dart myBookings() path to /bookings/mine (matching local BookingsController) and parsed Decimal price safely via num.tryParse; verified POST /bookings created booking 80a6b7bc-51ba-480f-bb65-1e508f56003c (pending_payment, 150 JOD) and returned via GET /bookings/mine.
