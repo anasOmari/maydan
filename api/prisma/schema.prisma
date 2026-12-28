@@ -239,6 +239,11 @@ model Listing {
   governorateId String          @map("governorate_id") @db.Uuid
   title         String
   description   String
+  // T46: normalizeArabicText(title/description), written at creation
+  // (no title/description edit path exists; a future one must update
+  // these too). Browse search matches q against these columns.
+  titleNormalized String @default("") @map("title_normalized")
+  descriptionNormalized String @default("") @map("description_normalized")
   price         Decimal         @db.Decimal(10, 2)
   previousPrice Decimal?        @map("previous_price") @db.Decimal(10, 2)
   duplicateOfId String?         @map("duplicate_of_id") @db.Uuid

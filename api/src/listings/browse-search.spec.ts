@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
+import { normalizeArabicText } from '../core/arabic-text.policy.js';
 import { ListingsService } from './listings.service.js';
 import {
   BROWSE_MAX_PRICE,
@@ -38,6 +39,9 @@ describe('Browse search + price filter (T45)', () => {
     governorateId,
     title,
     description,
+    // T46: columns create() writes; browse matches q against these.
+    titleNormalized: normalizeArabicText(title),
+    descriptionNormalized: normalizeArabicText(description),
     price,
     status: 'active',
     createdAt: new Date(base + minute * 60_000),
@@ -62,6 +66,8 @@ describe('Browse search + price filter (T45)', () => {
   ];
 
   const matches = (l: any, where: any) => {
+    if (Array.isArray(where?.id?.in) && !where.id.in.includes(l.id))
+      return false;
     if (where?.status && l.status !== where.status) return false;
     if (where?.section && l.section !== where.section) return false;
     if (where?.governorateId && l.governorateId !== where.governorateId)

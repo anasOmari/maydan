@@ -12,6 +12,7 @@ import {
   evaluateContactText,
   evaluateListingContactLeak,
 } from '../core/contact-leak.policy.js';
+import { normalizeArabicText } from '../core/arabic-text.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import {
@@ -50,6 +51,16 @@ const ALLOWED_MIME_EXT: Record<string, string> = {
   'image/webp': 'webp',
 };
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+/** T46: normalized search columns are internal, never in API responses. */
+function withoutSearchColumns<T extends Record<string, any>>(row: T) {
+  const {
+    titleNormalized: _titleNormalized,
+    descriptionNormalized: _descriptionNormalized,
+    ...rest
+  } = row;
+  return rest;
+}
 
 export interface UploadedImageFile {
   mimetype: string;
@@ -161,6 +172,11 @@ export class ListingsService {
         section,
         title,
         description,
+        // T46: folded copies browse search matches against (same
+        // normalizeArabicText as q). No title/description edit path
+        // exists; a future one must update these with the text.
+        titleNormalized: normalizeArabicText(title),
+        descriptionNormalized: normalizeArabicText(description),
         price,
         priceUnit: PRICE_UNITS[section],
         governorateId: governorate.id,
@@ -179,7 +195,7 @@ export class ListingsService {
     });
 
     return {
-      ...created,
+      ...withoutSearchColumns(created),
       reviewMessage: contactCheck.flagged
         ? CONTACT_LEAK_REVIEW_MESSAGE_AR
         : duplicateCheck.flagged
@@ -240,7 +256,7 @@ export class ListingsService {
     const oldPrice = Number(listing.price);
     if (newPrice === oldPrice) {
       return {
-        ...listing,
+        ...withoutSearchColumns(listing),
         price: oldPrice,
         previousPrice:
           listing.previousPrice == null ? null : Number(listing.previousPrice),
@@ -303,7 +319,7 @@ export class ListingsService {
     });
 
     return {
-      ...updated,
+      ...withoutSearchColumns(updated),
       price: Number(updated.price),
       previousPrice:
         updated.previousPrice == null ? null : Number(updated.previousPrice),
@@ -540,14 +556,30 @@ export class ListingsService {
       where.governorateId = query.governorateId;
     }
     if (filters.q !== undefined) {
-      // T45 text search over title + description, case-insensitive.
+      // T45 text search over title + description; T46 folds q with the
+      // same normalizeArabicText used for the stored titleNormalized /
+      // descriptionNormalized columns (أحمد=احمد, مزرعة=مزرعه, على=علي,
+      // diacritics/tatweel ignored). Separate columns keep T45 field
+      // semantics: no match can span the title/description boundary.
       // Same where feeds count and findMany, so total/totalPages/hasMore
       // are computed after search + price filters, active-only as before.
-      const needle = escapeBrowseSearchText(filters.q);
-      where.OR = [
-        { title: { contains: needle, mode: 'insensitive' } },
-        { description: { contains: needle, mode: 'insensitive' } },
-      ];
+      const normalizedQ = normalizeArabicText(filters.q);
+      if (normalizedQ.length === 0) {
+        // q was only diacritics/tatweel: supplied search, no matches —
+        // never silently widen to every listing.
+        where.id = { in: [] };
+      } else {
+        const needle = escapeBrowseSearchText(normalizedQ);
+        where.OR = [
+          { titleNormalized: { contains: needle, mode: 'insensitive' } },
+          {
+            descriptionNormalized: {
+              contains: needle,
+              mode: 'insensitive',
+            },
+          },
+        ];
+      }
     }
     if (filters.minPrice !== undefined || filters.maxPrice !== undefined) {
       where.price = {
@@ -575,6 +607,9 @@ export class ListingsService {
         include: { governorate: true, images: { orderBy: { sort: 'asc' } } },
       }),
     ]);
-    return { items, ...browsePageMeta(pagination, total) };
+    return {
+      items: items.map((item) => withoutSearchColumns(item)),
+      ...browsePageMeta(pagination, total),
+    };
   }
 }

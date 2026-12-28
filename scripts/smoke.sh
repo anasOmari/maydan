@@ -17,4 +17,6 @@ check "invalid pagination rejected" 400 "/listings?section=farm&limit=51"
 check "farm listings search + price range" 200 "/listings?section=farm&q=test&minPrice=0&maxPrice=1000"
 check "invalid price range rejected" 400 "/listings?section=farm&minPrice=200&maxPrice=100"
 check "invalid price rejected" 400 "/listings?section=farm&minPrice=-1"
+# q=احمد (percent-encoded): Arabic-normalized search endpoint accepts it
+check "arabic normalized search" 200 "/listings?section=farm&q=%D8%A7%D8%AD%D9%85%D8%AF"
 [ "${fail}" = 0 ] && echo "OK: smoke passed (${base})" || { echo "FAIL: smoke"; exit 1; }

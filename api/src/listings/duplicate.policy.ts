@@ -1,4 +1,5 @@
 import { ListingStatus } from '@prisma/client';
+import { normalizeArabicText } from '../core/arabic-text.policy.js';
 
 /**
  * Single domain policy for duplicate listings (anti-fraud T41).
@@ -27,12 +28,16 @@ export interface DuplicateEvaluation {
   nextStatus: ListingStatus;
 }
 
-/** Whitespace/case/punctuation-insensitive normalization (Arabic + Latin). */
+/**
+ * Whitespace/case/punctuation-insensitive normalization (Arabic + Latin).
+ * Arabic folding is the shared T46 primitive (core/arabic-text.policy:
+ * أإآٱ->ا, ة->ه, ى->ي, diacritics/tatweel stripped) so duplicate
+ * detection and browse search fold identically; NFKD and
+ * punctuation-to-space stay duplicate-specific layers on top. Titles
+ * differing only by ة/ه, ى/ي or hamza form now count as the same title.
+ */
 export function normalizeListingText(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[ً-ٰٟ]/g, '')
+  return normalizeArabicText(value.normalize('NFKD'))
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
