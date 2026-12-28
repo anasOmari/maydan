@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core/api.dart';
 import 'features/listing_details.dart';
 import 'features/login_screen.dart';
+import 'features/section_details.dart';
 
 void main() => runApp(const MaydanApp());
 
@@ -81,6 +82,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final loggedIn = Api.token != null && Api.token!.isNotEmpty;
+    final meta = SectionMeta.of(section);
     return Scaffold(
       appBar: AppBar(
         title: const Text('ميدان — خدمات الأردن'),
@@ -106,6 +108,16 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           ),
+          Card(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            child: ListTile(
+              leading: Icon(meta.icon, size: 32),
+              title: Text('قسم ${meta.label}'),
+              subtitle: Text(meta.tagline),
+              trailing: Text('السعر ${meta.unit}'),
+            ),
+          ),
+          const SizedBox(height: 8),
           Expanded(
             child: FutureBuilder<List<dynamic>>(
               future: future,
@@ -119,8 +131,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 }
                 final items = snap.data ?? [];
                 if (items.isEmpty) {
-                  return const Center(
-                      child: Text('لا توجد إعلانات بعد في هذا القسم'));
+                  return Center(
+                      child: Text('لا توجد إعلانات بعد في قسم ${meta.label}'));
                 }
                 return ListView.builder(
                   itemCount: items.length,
@@ -130,16 +142,19 @@ class _HomeScreenState extends State<HomeScreen> {
                       margin: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 6),
                       child: ListTile(
+                        leading: Icon(meta.icon),
                         title: Text('${it['title'] ?? 'بدون عنوان'}'),
                         subtitle: Text('${it['description'] ?? ''}'),
                         trailing: Text(
-                          '${it['price']} د.أ',
+                          '${it['price']} د.أ\n${meta.unit}',
+                          textAlign: TextAlign.center,
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                         onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) => ListingDetailsScreen(listing: it),
+                            builder: (_) => ListingDetailsScreen(
+                                listing: it, sectionSlug: section),
                           ),
                         ),
                       ),

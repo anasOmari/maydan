@@ -1,30 +1,39 @@
 import 'package:material_ui/material_ui.dart';
 import 'booking_screen.dart';
+import 'section_details.dart';
 
 class ListingDetailsScreen extends StatelessWidget {
   final Map listing;
-  const ListingDetailsScreen({super.key, required this.listing});
+  final String? sectionSlug;
+  const ListingDetailsScreen(
+      {super.key, required this.listing, this.sectionSlug});
 
   @override
   Widget build(BuildContext context) {
+    final meta = SectionMeta.of(SectionMeta.slugOf(listing, sectionSlug));
     final verified = listing['isVerified'] == true ||
         listing['verified'] == true ||
         listing['status'] == 'published';
-    final gov = listing['governorate'];
-    final govLabel = gov is Map ? (gov['nameAr'] ?? gov['name'] ?? gov) : gov;
+    final rows = listingDetailRows(listing);
     return Scaffold(
       appBar: AppBar(title: Text('${listing['title'] ?? 'تفاصيل الإعلان'}')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          if (verified)
-            const Align(
-              alignment: Alignment.centerRight,
-              child: Chip(
-                avatar: Icon(Icons.verified, size: 18),
-                label: Text('إعلان موثق'),
+          Wrap(
+            spacing: 8,
+            children: [
+              Chip(
+                avatar: Icon(meta.icon, size: 18),
+                label: Text('قسم ${meta.label}'),
               ),
-            ),
+              if (verified)
+                const Chip(
+                  avatar: Icon(Icons.verified, size: 18),
+                  label: Text('إعلان موثق'),
+                ),
+            ],
+          ),
           const SizedBox(height: 12),
           Text('${listing['title'] ?? 'بدون عنوان'}',
               style: Theme.of(context).textTheme.headlineSmall),
@@ -33,21 +42,36 @@ class ListingDetailsScreen extends StatelessWidget {
           const SizedBox(height: 16),
           Card(
             child: ListTile(
-              title: const Text('السعر'),
+              leading: Icon(meta.icon),
+              title: Text('السعر ${meta.unit}'),
+              subtitle: const Text('الأرخص يظهر أولًا في المقارنة'),
               trailing: Text('${listing['price']} د.أ',
                   style: const TextStyle(
                       fontSize: 20, fontWeight: FontWeight.bold)),
             ),
           ),
-          if (govLabel != null)
-            ListTile(
-              leading: const Icon(Icons.place),
-              title: Text('$govLabel'),
+          if (rows.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text('تفاصيل ${meta.label}',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Card(
+              child: Column(
+                children: [
+                  for (final r in rows)
+                    ListTile(
+                      dense: true,
+                      title: Text(r.key),
+                      trailing: Text(r.value),
+                    ),
+                ],
+              ),
             ),
+          ],
           const SizedBox(height: 24),
           FilledButton.icon(
             icon: const Icon(Icons.calendar_month),
-            label: const Text('احجز الآن'),
+            label: Text(meta.cta),
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute(
