@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -11,13 +12,18 @@ import {
   calculateTourismDelegateSplit,
   TourismDelegateSplit,
 } from './commission.calculator.js';
+import {
+  blockingOverlapWhere,
+  BOOKING_CONFLICT_MESSAGE_AR,
+  parseBookingRequest,
+} from './booking-overlap.policy.js';
 import { DISPUTE_ALLOWED_BOOKING_STATUSES } from './dispute.policy.js';
 
 @Injectable()
 export class BookingsService {
   constructor(private prisma: PrismaService) {}
 
-  async create(customerId: string, body: any) {
+  async create(customerId: string, body: any, now: Date = new Date()) {
     const customer = await this.prisma.user.findUnique({
       where: { id: customerId },
       select: { isActive: true },
@@ -25,28 +31,49 @@ export class BookingsService {
     if (customer && !customer.isActive) {
       throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
     }
-    const listing = await this.prisma.listing.findUnique({
-      where: { id: body.listingId },
-    });
-    if (!listing || listing.status !== 'active') {
-      throw new BadRequestException('Listing not available');
-    }
-    if (listing.sellerId === customerId) {
-      throw new BadRequestException('Cannot book your own listing');
-    }
-    const total = Number(listing.price) * (body.quantity || 1);
-    return this.prisma.booking.create({
-      data: {
-        listingId: listing.id,
-        customerId,
-        startDate: body.startDate ? new Date(body.startDate) : null,
-        endDate: body.endDate ? new Date(body.endDate) : null,
-        guests: body.guests || null,
-        quantity: body.quantity || 1,
-        totalAmount: total,
-        status: 'pending_payment',
-        priceSnapshot: listing.price,
-      },
+    // T48: strict dates/quantity/guests/listingId (400 Arabic) before
+    // any database write; raw body values never reach Prisma.
+    const request = parseBookingRequest(body, now);
+
+    // T48: check + create in ONE transaction holding a row lock on the
+    // listing (SELECT ... FOR UPDATE), so two concurrent requests for
+    // the same dates cannot both pass the overlap check. The lock is
+    // per-listing: other listings book in parallel.
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM listings WHERE id = ${request.listingId}::uuid FOR UPDATE`;
+      const listing = await tx.listing.findUnique({
+        where: { id: request.listingId },
+        include: { seller: { select: { isActive: true } } },
+      });
+      if (!listing || listing.status !== 'active' || !listing.seller?.isActive) {
+        throw new BadRequestException('Listing not available');
+      }
+      if (listing.sellerId === customerId) {
+        throw new BadRequestException('Cannot book your own listing');
+      }
+      if (request.dates) {
+        const conflict = await tx.booking.findFirst({
+          where: blockingOverlapWhere(listing.id, request.dates),
+          select: { id: true },
+        });
+        if (conflict) {
+          throw new ConflictException(BOOKING_CONFLICT_MESSAGE_AR);
+        }
+      }
+      const total = Number(listing.price) * request.quantity;
+      return tx.booking.create({
+        data: {
+          listingId: listing.id,
+          customerId,
+          startDate: request.dates?.startDate ?? null,
+          endDate: request.dates?.endDate ?? null,
+          guests: request.guests,
+          quantity: request.quantity,
+          totalAmount: total,
+          status: 'pending_payment',
+          priceSnapshot: listing.price,
+        },
+      });
     });
   }
 

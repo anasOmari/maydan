@@ -5,6 +5,7 @@ import '../../auth/application/auth_providers.dart';
 import '../../auth/presentation/login_screen.dart';
 import '../application/booking_form_providers.dart';
 import '../application/bookings_providers.dart';
+import '../domain/booking_errors.dart';
 
 class BookingScreen extends ConsumerStatefulWidget {
   final Map listing;
@@ -82,7 +83,7 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+            .showSnackBar(SnackBar(content: Text(bookingErrorMessageAr(e))));
       }
     } finally {
       notifier.setBusy(false);

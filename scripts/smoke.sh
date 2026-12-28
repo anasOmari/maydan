@@ -23,4 +23,8 @@ check "browse newest + verified only" 200 "/listings?section=farm&sort=newest&ve
 check "browse highest price" 200 "/listings?section=farm&sort=price_desc"
 check "invalid sort rejected" 400 "/listings?section=farm&sort=price_asc"
 check "invalid verifiedOnly rejected" 400 "/listings?section=farm&verifiedOnly=yes"
+# T48: creating a booking without a token is rejected (overlap itself
+# needs an authenticated dated booking, covered by unit tests).
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/bookings")"
+if [ "${code}" = 401 ]; then echo "OK: create booking without token rejected -> ${code}"; else echo "FAIL: create booking without token -> ${code} (expected 401)"; fail=1; fi
 [ "${fail}" = 0 ] && echo "OK: smoke passed (${base})" || { echo "FAIL: smoke"; exit 1; }
