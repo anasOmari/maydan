@@ -131,6 +131,24 @@ class Api {
     return _decode(res, 'Create listing');
   }
 
+  static Future<Map<String, dynamic>> uploadListingImage({
+    required String listingId,
+    required List<int> bytes,
+    required String filename,
+  }) async {
+    final req = http.MultipartRequest(
+      'POST',
+      Uri.parse('$baseUrl/listings/$listingId/images'),
+    );
+    if (_token != null && _token!.isNotEmpty) {
+      req.headers['Authorization'] = 'Bearer $_token';
+    }
+    req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+    final streamed = await req.send();
+    final res = await http.Response.fromStream(streamed);
+    return _decode(res, 'Upload image');
+  }
+
   static Future<Map<String, dynamic>> createBooking({
     required String listingId,
     required DateTime startDate,

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/api.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../auth/application/auth_providers.dart';
 import '../../auth/presentation/login_screen.dart';
@@ -8,6 +9,7 @@ import '../../kyc/presentation/kyc_screen.dart';
 import '../../listings/application/listings_providers.dart';
 import '../../listings/domain/section_meta.dart';
 import '../../listings/presentation/listing_details_screen.dart';
+import '../../listings/presentation/widgets/listing_image.dart';
 import '../../publish_listing/presentation/publish_listing_screen.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -161,25 +163,36 @@ class HomeScreen extends ConsumerWidget {
                   itemCount: items.length,
                   itemBuilder: (context, i) {
                     final it = items[i] as Map;
+                    final imageUrl =
+                        primaryListingImageUrl(it, Api.baseUrl);
                     return Card(
+                      clipBehavior: Clip.antiAlias,
                       margin: const EdgeInsets.symmetric(
                           horizontal: AppSpacing.md, vertical: 6),
-                      child: ListTile(
-                        leading: Icon(meta.icon),
-                        title: Text('${it['title'] ?? 'بدون عنوان'}'),
-                        subtitle: Text('${it['description'] ?? ''}'),
-                        trailing: Text(
-                          '${it['price']} د.أ\n${meta.unit}',
-                          textAlign: TextAlign.center,
-                          style:
-                              const TextStyle(fontWeight: FontWeight.bold),
-                        ),
+                      child: InkWell(
                         onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute(
                             builder: (_) => ListingDetailsScreen(
                                 listing: it, sectionSlug: section),
                           ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ListingImage(imageUrl: imageUrl, height: 150),
+                            ListTile(
+                              leading: Icon(meta.icon),
+                              title: Text('${it['title'] ?? 'بدون عنوان'}'),
+                              subtitle: Text('${it['description'] ?? ''}'),
+                              trailing: Text(
+                                '${it['price']} د.أ\n${meta.unit}',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     );

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../listings/domain/section_meta.dart';
 import '../application/publish_providers.dart';
@@ -15,6 +16,7 @@ class _PublishListingScreenState extends ConsumerState<PublishListingScreen> {
   final _title = TextEditingController();
   final _description = TextEditingController();
   final _price = TextEditingController();
+  final _picker = ImagePicker();
 
   @override
   void dispose() {
@@ -22,6 +24,17 @@ class _PublishListingScreenState extends ConsumerState<PublishListingScreen> {
     _description.dispose();
     _price.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickImage() async {
+    final picked = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1600,
+      imageQuality: 85,
+    );
+    if (picked == null) return;
+    final bytes = await picked.readAsBytes();
+    ref.read(publishFormProvider.notifier).setImage(bytes, picked.name);
   }
 
   Future<void> _submit() async {
@@ -130,6 +143,37 @@ class _PublishListingScreenState extends ConsumerState<PublishListingScreen> {
                   .pickGovernorate,
             ),
           ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.photo_library_outlined),
+            label: Text(
+              form.imageName != null
+                  ? 'تغيير الصورة (${form.imageName})'
+                  : 'اختر صورة للإعلان (اختياري)',
+            ),
+            onPressed: form.submitting ? null : _pickImage,
+          ),
+          if (form.imageBytes != null) ...[
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Image.memory(
+                form.imageBytes!,
+                height: 160,
+                width: double.infinity,
+                fit: BoxFit.cover,
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: form.submitting
+                    ? null
+                    : () => ref.read(publishFormProvider.notifier).clearImage(),
+                child: const Text('إزالة الصورة'),
+              ),
+            ),
+          ],
           if (form.error != null) ...[
             const SizedBox(height: 12),
             Text(form.error!,

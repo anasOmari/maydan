@@ -90,3 +90,15 @@ List<MapEntry<String, String>> listingDetailRows(Map listing) {
   }
   return rows;
 }
+
+String? primaryListingImageUrl(Map listing, String baseUrl) {
+  final images = listing['images'];
+  if (images is List && images.isNotEmpty) {
+    final first = images.first;
+    final raw = first is Map ? '${first['url'] ?? ''}' : '$first';
+    if (raw.isEmpty) return null;
+    if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+    return '$baseUrl${raw.startsWith('/') ? '' : '/'}$raw';
+  }
+  return null;
+}

@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/publish_repository.dart';
 
@@ -13,6 +14,8 @@ final governoratesProvider =
 class PublishFormState {
   final String section;
   final String? governorateId;
+  final Uint8List? imageBytes;
+  final String? imageName;
   final bool submitting;
   final String? error;
   final String? createdId;
@@ -21,6 +24,8 @@ class PublishFormState {
   const PublishFormState({
     this.section = 'farm',
     this.governorateId,
+    this.imageBytes,
+    this.imageName,
     this.submitting = false,
     this.error,
     this.createdId,
@@ -30,15 +35,20 @@ class PublishFormState {
   PublishFormState copyWith({
     String? section,
     String? governorateId,
+    Uint8List? imageBytes,
+    String? imageName,
     bool? submitting,
     String? error,
     String? createdId,
     String? createdStatus,
     bool clearError = false,
+    bool clearImage = false,
   }) {
     return PublishFormState(
       section: section ?? this.section,
       governorateId: governorateId ?? this.governorateId,
+      imageBytes: clearImage ? null : (imageBytes ?? this.imageBytes),
+      imageName: clearImage ? null : (imageName ?? this.imageName),
       submitting: submitting ?? this.submitting,
       error: clearError ? null : (error ?? this.error),
       createdId: createdId ?? this.createdId,
@@ -56,6 +66,11 @@ class PublishFormNotifier extends Notifier<PublishFormState> {
 
   void pickGovernorate(String? id) =>
       state = state.copyWith(governorateId: id, clearError: true);
+
+  void setImage(Uint8List bytes, String name) => state =
+      state.copyWith(imageBytes: bytes, imageName: name, clearError: true);
+
+  void clearImage() => state = state.copyWith(clearImage: true);
 
   Future<bool> submit({
     required String title,
@@ -81,17 +96,27 @@ class PublishFormNotifier extends Notifier<PublishFormState> {
     }
     state = state.copyWith(submitting: true, clearError: true);
     try {
-      final created = await ref.read(publishRepositoryProvider).publish(
-            section: state.section,
-            title: title.trim(),
-            description: description.trim(),
-            price: price,
-            governorateId: state.governorateId!,
-          );
+      final repo = ref.read(publishRepositoryProvider);
+      final created = await repo.publish(
+        section: state.section,
+        title: title.trim(),
+        description: description.trim(),
+        price: price,
+        governorateId: state.governorateId!,
+      );
+      final createdId = '${created['id'] ?? ''}';
+      if (createdId.isNotEmpty && state.imageBytes != null) {
+        await repo.uploadImage(
+          listingId: createdId,
+          bytes: state.imageBytes!,
+          filename: state.imageName ?? 'photo.jpg',
+        );
+      }
       state = state.copyWith(
         submitting: false,
-        createdId: '${created['id'] ?? ''}',
+        createdId: createdId,
         createdStatus: '${created['status'] ?? 'pending_review'}',
+        clearImage: true,
       );
       return true;
     } catch (e) {

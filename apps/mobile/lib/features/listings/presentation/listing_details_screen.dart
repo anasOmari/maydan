@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import '../../../core/api.dart';
 import '../../bookings/presentation/booking_screen.dart';
 import '../domain/section_meta.dart';
+import 'widgets/listing_image.dart';
 
 class ListingDetailsScreen extends StatelessWidget {
   final Map listing;
@@ -15,11 +17,17 @@ class ListingDetailsScreen extends StatelessWidget {
         listing['verified'] == true ||
         listing['status'] == 'published';
     final rows = listingDetailRows(listing);
+    final imageUrl = primaryListingImageUrl(listing, Api.baseUrl);
     return Scaffold(
       appBar: AppBar(title: Text('${listing['title'] ?? 'تفاصيل الإعلان'}')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: ListingImage(imageUrl: imageUrl, height: 220),
+          ),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             children: [

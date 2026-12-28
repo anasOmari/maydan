@@ -1,5 +1,13 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { ListingStatus, Section } from '@prisma/client';
+import { createHash, randomUUID } from 'crypto';
+import { mkdirSync, writeFileSync } from 'fs';
+import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const SECTIONS = ['tourism', 'farm', 'market'];
@@ -13,6 +21,20 @@ const DEFAULT_CATEGORY_NAMES: Record<string, string> = {
   farm: 'مزارع وشاليهات',
   market: 'منتجات عامة',
 };
+const ALLOWED_MIME_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const BLOCKED_CONTACT_PATTERN = /(\+?962|07)\d{8}|https?:\/\/|www\./i;
+
+export interface UploadedImageFile {
+  mimetype: string;
+  size: number;
+  originalname: string;
+  buffer: Buffer;
+}
 
 @Injectable()
 export class ListingsService {
@@ -79,6 +101,82 @@ export class ListingsService {
     });
   }
 
+  async uploadImage(
+    sellerId: string,
+    listingId: string,
+    file?: UploadedImageFile,
+    ocrText?: string,
+  ) {
+    const listing = await this.prisma.listing.findUnique({
+      where: { id: listingId },
+    });
+    if (!listing) throw new NotFoundException('Listing not found');
+    if (listing.sellerId !== sellerId) {
+      throw new ForbiddenException('Only the listing owner can upload images');
+    }
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      throw new BadRequestException('Image file is required');
+    }
+    let ext = ALLOWED_MIME_EXT[file.mimetype];
+    if (!ext && file.mimetype === 'application/octet-stream') {
+      const b = file.buffer;
+      if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+        ext = 'jpg';
+      } else if (
+        b.length >= 4 &&
+        b[0] === 0x89 &&
+        b[1] === 0x50 &&
+        b[2] === 0x4e &&
+        b[3] === 0x47
+      ) {
+        ext = 'png';
+      } else if (
+        b.length >= 12 &&
+        b.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        b.subarray(8, 12).toString('ascii') === 'WEBP'
+      ) {
+        ext = 'webp';
+      }
+    }
+    if (!ext) {
+      throw new BadRequestException('Only JPEG, PNG, and WebP images are allowed');
+    }
+    if (file.size > MAX_IMAGE_BYTES || file.buffer.length > MAX_IMAGE_BYTES) {
+      throw new BadRequestException('Image exceeds 5MB limit');
+    }
+
+    // Inspect filename, optional OCR text, and embedded ASCII metadata/chunks for phone numbers or links.
+    const embeddedText = file.buffer.toString('latin1');
+    const combined = `${file.originalname ?? ''} ${ocrText ?? ''} ${embeddedText}`;
+    if (BLOCKED_CONTACT_PATTERN.test(combined)) {
+      throw new BadRequestException(
+        'Images containing phone numbers or links are blocked',
+      );
+    }
+
+    const phash = createHash('sha256')
+      .update(file.buffer)
+      .digest('hex')
+      .slice(0, 16);
+    const filename = `${randomUUID()}.${ext}`;
+    const dir = join(process.cwd(), 'uploads', 'listings');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, filename), file.buffer);
+
+    const existingCount = await this.prisma.listingImage.count({
+      where: { listingId },
+    });
+    return this.prisma.listingImage.create({
+      data: {
+        listingId,
+        url: `/uploads/listings/${filename}`,
+        phash,
+        ocrText: ocrText?.trim() || null,
+        sort: existingCount,
+      },
+    });
+  }
+
   async browse(query: any) {
     const where: any = { status: ListingStatus.active };
     if (query.section) where.section = query.section;
@@ -87,7 +185,7 @@ export class ListingsService {
       where,
       orderBy: { price: 'asc' },
       take: 50,
-      include: { governorate: true, images: true },
+      include: { governorate: true, images: { orderBy: { sort: 'asc' } } },
     });
   }
 }

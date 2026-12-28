@@ -1,6 +1,18 @@
-import { Body, Controller, Get, Post, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  Req,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { AuthGuard } from '../auth/auth.guard.js';
-import { ListingsService } from './listings.service.js';
+import { ListingsService, type UploadedImageFile } from './listings.service.js';
 
 @Controller('listings')
 export class ListingsController {
@@ -20,5 +32,21 @@ export class ListingsController {
   @Post()
   create(@Req() req: any, @Body() body: any) {
     return this.listings.create(req.user.sub, body);
+  }
+
+  @UseGuards(AuthGuard)
+  @Post(':id/images')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 5 * 1024 * 1024 },
+    }),
+  )
+  uploadImage(
+    @Req() req: any,
+    @Param('id') id: string,
+    @UploadedFile() file: UploadedImageFile,
+    @Body('ocrText') ocrText?: string,
+  ) {
+    return this.listings.uploadImage(req.user.sub, id, file, ocrText);
   }
 }
