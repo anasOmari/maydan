@@ -49,4 +49,10 @@ if [ "${code}" = 401 ]; then echo "OK: KYC submit without token rejected -> ${co
 # calls (caps, rating bounds, atomic settlement need auth+DB, unit tests).
 code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/notifications/push-token")"
 if [ "${code}" = 401 ]; then echo "OK: push token without token rejected -> ${code}"; else echo "FAIL: push token without token -> ${code} (expected 401)"; fail=1; fi
+# T63-T65: delegate accept rejects unauthenticated; health stays up and
+# rate-limit headers present on a normal route.
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${base}/bookings/00000000-0000-0000-0000-000000000000/delegate/accept")"
+if [ "${code}" = 401 ]; then echo "OK: delegate accept without token rejected -> ${code}"; else echo "FAIL: delegate accept without token -> ${code} (expected 401)"; fail=1; fi
+check "health endpoint" 200 /health
+if curl -s -D - -o /dev/null "${base}/listings?section=farm" | grep -qi '^x-ratelimit-remaining:'; then echo "OK: rate-limit header present"; else echo "FAIL: rate-limit header missing"; fail=1; fi
 [ "${fail}" = 0 ] && echo "OK: smoke passed (${base})" || { echo "FAIL: smoke"; exit 1; }

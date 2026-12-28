@@ -25,6 +25,13 @@ import {
   REVIEW_NOT_COMPLETED_MESSAGE_AR,
   REVIEW_RATING_MESSAGE_AR,
 } from './review.policy.js';
+import {
+  DELEGATE_ACCEPT_FORBIDDEN_MESSAGE_AR,
+  DELEGATE_ACCEPT_NOT_FOUND_MESSAGE_AR,
+  DELEGATE_ACCEPT_STATE_MESSAGE_AR,
+  DELEGATE_ACCEPTABLE_STATUS,
+  DELEGATE_ACCEPTED_STATUS,
+} from './delegate-accept.policy.js';
 import { calculateCancellationSettlement } from './cancellation.calculator.js';
 import {
   calculateTourismDelegateSplit,
@@ -418,27 +425,49 @@ export class BookingsService {
   }
 
   async acceptDelegateTask(delegateUserId: string, bookingId: string) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: { listing: true },
-    });
-    if (!booking) {
-      throw new NotFoundException('Booking not found');
+    // T63: atomic accept under the booking row lock (same lock as
+    // complete/dispute), active delegate only, conditional status
+    // claim. Concurrent accept/cancel/dispute serialize; the loser
+    // gets an Arabic refusal with zero state change.
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bookingId)) {
+      throw new NotFoundException(DELEGATE_ACCEPT_NOT_FOUND_MESSAGE_AR);
     }
-    if (booking.delegateId !== delegateUserId) {
-      throw new ForbiddenException(
-        'Only the assigned delegate can accept this task',
-      );
-    }
-    if (booking.status !== 'confirmed') {
-      throw new BadRequestException(
-        'Task can only be accepted while confirmed',
-      );
-    }
-    return this.prisma.booking.update({
-      where: { id: booking.id },
-      data: { status: 'in_progress' },
-      include: { listing: true },
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${bookingId}::uuid FOR UPDATE`;
+      const booking = await tx.booking.findUnique({
+        where: { id: bookingId },
+        include: { listing: true },
+      });
+      if (!booking) {
+        throw new NotFoundException(DELEGATE_ACCEPT_NOT_FOUND_MESSAGE_AR);
+      }
+      if (booking.delegateId !== delegateUserId) {
+        throw new ForbiddenException(DELEGATE_ACCEPT_FORBIDDEN_MESSAGE_AR);
+      }
+      // Lock the delegate row too, so a concurrent ban/delete
+      // serializes with this accept instead of racing it.
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${delegateUserId}::uuid FOR UPDATE`;
+      const delegate = await tx.user.findUnique({
+        where: { id: delegateUserId },
+        select: { isActive: true, deletedAt: true },
+      });
+      if (!delegate || delegate.deletedAt) {
+        throw new NotFoundException(DELEGATE_ACCEPT_NOT_FOUND_MESSAGE_AR);
+      }
+      if (!delegate.isActive) {
+        throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+      }
+      const claimed = await tx.booking.updateMany({
+        where: { id: booking.id, status: DELEGATE_ACCEPTABLE_STATUS },
+        data: { status: DELEGATE_ACCEPTED_STATUS },
+      });
+      if (claimed.count !== 1) {
+        throw new ConflictException(DELEGATE_ACCEPT_STATE_MESSAGE_AR);
+      }
+      return tx.booking.findUnique({
+        where: { id: booking.id },
+        include: { listing: true },
+      });
     });
   }
 
