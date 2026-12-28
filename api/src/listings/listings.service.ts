@@ -7,6 +7,11 @@ import {
 import { ListingStatus, Section } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
 import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
+import {
+  CONTACT_LEAK_REVIEW_MESSAGE_AR,
+  evaluateContactText,
+  evaluateListingContactLeak,
+} from '../core/contact-leak.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import {
@@ -32,7 +37,6 @@ const ALLOWED_MIME_EXT: Record<string, string> = {
   'image/webp': 'webp',
 };
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const BLOCKED_CONTACT_PATTERN = /(\+?962|07)\d{8}|https?:\/\/|www\./i;
 
 export interface UploadedImageFile {
   mimetype: string;
@@ -132,7 +136,11 @@ export class ListingsService {
       description,
       duplicateCandidates,
     );
-    const held = duplicateCheck.flagged || priceCheck.flagged;
+    // T42: off-platform contact leak in title/description holds the
+    // listing pending_review (hidden from browse), same queue pattern.
+    const contactCheck = evaluateListingContactLeak(title, description);
+    const held =
+      contactCheck.flagged || duplicateCheck.flagged || priceCheck.flagged;
 
     const created = await this.prisma.listing.create({
       data: {
@@ -145,17 +153,31 @@ export class ListingsService {
         governorateId: governorate.id,
         categoryId,
         status: held ? ListingStatus.pending_review : ListingStatus.active,
-        riskScore: Math.max(priceCheck.riskScore, duplicateCheck.riskScore),
+        riskScore: Math.max(
+          priceCheck.riskScore,
+          duplicateCheck.riskScore,
+          contactCheck.riskScore,
+        ),
         duplicateOfId: duplicateCheck.matchedListingId,
         duplicateReason: duplicateCheck.reason,
+        contactLeakType: contactCheck.type,
+        contactLeakSnippet: contactCheck.snippet,
       },
     });
 
     return {
       ...created,
-      reviewMessage: duplicateCheck.flagged
-        ? DUPLICATE_REVIEW_MESSAGE_AR
-        : priceCheck.reviewMessageAr,
+      reviewMessage: contactCheck.flagged
+        ? CONTACT_LEAK_REVIEW_MESSAGE_AR
+        : duplicateCheck.flagged
+          ? DUPLICATE_REVIEW_MESSAGE_AR
+          : priceCheck.reviewMessageAr,
+      contactCheck: {
+        flagged: contactCheck.flagged,
+        type: contactCheck.type,
+        snippet: contactCheck.snippet,
+        field: contactCheck.field,
+      },
       duplicateCheck: {
         flagged: duplicateCheck.flagged,
         matchedListingId: duplicateCheck.matchedListingId,
@@ -239,13 +261,31 @@ export class ListingsService {
           }
         : evaluated;
 
+    // T42: no title/description edit path exists; the price-edit path
+    // re-evaluates the stored title/description so a legacy active
+    // listing carrying contact details is held on its next price change.
+    const evaluatedContact = evaluateListingContactLeak(
+      listing.title,
+      listing.description,
+    );
+    // An admin-approved contact text must not re-hold on every price
+    // change (text cannot change: no title/description edit path; a
+    // future text edit must reset contactLeakApproved).
+    const contactCheck =
+      evaluatedContact.flagged && listing.contactLeakApproved
+        ? { ...evaluatedContact, flagged: false, type: null, snippet: null, field: null, riskScore: 0 }
+        : evaluatedContact;
+    const held = contactCheck.flagged || priceCheck.flagged;
+
     const updated = await this.prisma.listing.update({
       where: { id: listing.id },
       data: {
         price: newPrice,
         previousPrice: priceCheck.flagged ? oldPrice : null,
-        status: priceCheck.nextStatus,
-        riskScore: priceCheck.riskScore,
+        status: held ? ListingStatus.pending_review : ListingStatus.active,
+        riskScore: Math.max(priceCheck.riskScore, contactCheck.riskScore),
+        contactLeakType: contactCheck.type,
+        contactLeakSnippet: contactCheck.snippet,
       },
     });
 
@@ -254,7 +294,17 @@ export class ListingsService {
       price: Number(updated.price),
       previousPrice:
         updated.previousPrice == null ? null : Number(updated.previousPrice),
-      reviewMessage: priceCheck.flagged ? priceCheck.reviewMessageAr : null,
+      reviewMessage: contactCheck.flagged
+        ? CONTACT_LEAK_REVIEW_MESSAGE_AR
+        : priceCheck.flagged
+          ? priceCheck.reviewMessageAr
+          : null,
+      contactCheck: {
+        flagged: contactCheck.flagged,
+        type: contactCheck.type,
+        snippet: contactCheck.snippet,
+        field: contactCheck.field,
+      },
       priceCheck: {
         flagged: priceCheck.flagged,
         comparablesCount: priceCheck.comparablesCount,
@@ -314,7 +364,7 @@ export class ListingsService {
     // Inspect filename, optional OCR text, and embedded ASCII metadata/chunks for phone numbers or links.
     const embeddedText = file.buffer.toString('latin1');
     const combined = `${file.originalname ?? ''} ${ocrText ?? ''} ${embeddedText}`;
-    if (BLOCKED_CONTACT_PATTERN.test(combined)) {
+    if (evaluateContactText(combined, { bareDomains: false }).flagged) {
       throw new BadRequestException(
         'Images containing phone numbers or links are blocked',
       );

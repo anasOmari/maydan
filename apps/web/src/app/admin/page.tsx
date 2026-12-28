@@ -2,12 +2,15 @@
 import { useEffect, useState } from 'react';
 import {
   bookingStatusLabel,
+  contactLeakTypeLabel,
   duplicateReasonLabel,
   disputeDecisionLabel,
   listingStatusLabel,
   userBanStatusLabel,
+  type ContactLeakListing,
   type DisputeDecision,
   type DuplicateListing,
+  type ResolveContactLeakResponse,
   type ResolveDuplicateResponse,
   type FlaggedUser,
   type OpenDispute,
@@ -29,6 +32,7 @@ export default function AdminPage() {
   const [users, setUsers] = useState<FlaggedUser[]>([]);
   const [suspicious, setSuspicious] = useState<SuspiciousPriceListing[]>([]);
   const [duplicates, setDuplicates] = useState<DuplicateListing[]>([]);
+  const [contactLeaks, setContactLeaks] = useState<ContactLeakListing[]>([]);
   const [banReasons, setBanReasons] = useState<Record<string, string>>({});
   const [token, setToken] = useState('');
   const [loading, setLoading] = useState(false);
@@ -41,7 +45,7 @@ export default function AdminPage() {
     setError('');
     try {
       const headers = { Authorization: `Bearer ${t}` };
-      const [listingsRes, reportsRes, disputesRes, usersRes, suspiciousRes, duplicatesRes] =
+      const [listingsRes, reportsRes, disputesRes, usersRes, suspiciousRes, duplicatesRes, contactLeaksRes] =
         await Promise.all([
           fetch(`${API}/admin/listings/pending`, { headers }),
           fetch(`${API}/admin/reports/open`, { headers }),
@@ -49,6 +53,7 @@ export default function AdminPage() {
           fetch(`${API}/admin/users/flagged`, { headers }),
           fetch(`${API}/admin/listings/suspicious-price`, { headers }),
           fetch(`${API}/admin/listings/duplicates`, { headers }),
+          fetch(`${API}/admin/listings/contact-leaks`, { headers }),
         ]);
       if (!listingsRes.ok) {
         setError(`خطأ تحميل الإعلانات (${listingsRes.status})`);
@@ -78,8 +83,13 @@ export default function AdminPage() {
         setError(`خطأ تحميل الإعلانات المكررة (${duplicatesRes.status})`);
         return;
       }
+      if (!contactLeaksRes.ok) {
+        setError(`خطأ تحميل تسريبات التواصل (${contactLeaksRes.status})`);
+        return;
+      }
       setSuspicious(await suspiciousRes.json());
       setDuplicates(await duplicatesRes.json());
+      setContactLeaks(await contactLeaksRes.json());
     } catch {
       setError('تعذر الاتصال بالخادم');
     } finally {
@@ -234,6 +244,34 @@ export default function AdminPage() {
     await loadAll(token);
   }
 
+  async function resolveContactLeak(
+    listingId: string,
+    decision: 'approve' | 'reject',
+  ) {
+    setError('');
+    setNotice('');
+    const r = await fetch(
+      `${API}/admin/listings/${listingId}/contact-leak/resolve`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ decision }),
+      },
+    );
+    if (!r.ok) {
+      setError(`تعذر حسم مراجعة تسريب التواصل (${r.status})`);
+      return;
+    }
+    const result: ResolveContactLeakResponse = await r.json();
+    setNotice(
+      `تم حسم تسريب التواصل (${result.decision}) — الحالة: ${listingStatusLabel(result.status)} — النوع: ${contactLeakTypeLabel(result.contactLeakType)}`,
+    );
+    await loadAll(token);
+  }
+
   useEffect(() => {
     const t = localStorage.getItem('adminToken') ?? '';
     setToken(t);
@@ -333,6 +371,40 @@ export default function AdminPage() {
               </button>
               <button
                 onClick={() => resolveDuplicate(d.id, 'reject')}
+                style={{ minHeight: 40, padding: '6px 14px' }}
+              >
+                رفض الإعلان
+              </button>
+            </div>
+          </div>
+        ))}
+      </section>
+
+      <section style={{ marginTop: 32 }}>
+        <h2>طابور تسريب التواصل خارج المنصة ({contactLeaks.length})</h2>
+        {!loading && contactLeaks.length === 0 && !error && (
+          <p>لا توجد إعلانات موقوفة بسبب تسريب تواصل حاليًا.</p>
+        )}
+        {contactLeaks.map((c) => (
+          <div
+            key={c.id}
+            style={{ border: '1px solid #ddd', padding: 12, marginTop: 8 }}
+          >
+            <div>
+              <b>{c.title}</b> ({c.section}) — {c.price} {c.currency} — نوع
+              التسريب: <b>{contactLeakTypeLabel(c.contactLeakType)}</b> —
+              المقتطف: <b dir="auto">{c.contactLeakSnippet ?? '-'}</b> —
+              الحالة: {listingStatusLabel(c.status)}
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+              <button
+                onClick={() => resolveContactLeak(c.id, 'approve')}
+                style={{ minHeight: 40, padding: '6px 14px' }}
+              >
+                اعتماد الإعلان
+              </button>
+              <button
+                onClick={() => resolveContactLeak(c.id, 'reject')}
                 style={{ minHeight: 40, padding: '6px 14px' }}
               >
                 رفض الإعلان

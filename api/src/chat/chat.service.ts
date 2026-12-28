@@ -1,7 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { evaluateContactText } from '../core/contact-leak.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-
-const BLOCKED = /(\+?962|07)\d{8}|https?:\/\/|www\./i;
 
 @Injectable()
 export class ChatService {
@@ -39,7 +38,7 @@ export class ChatService {
       where: { conversationId, userId },
     });
     if (!member) throw new BadRequestException('Not a member');
-    if (BLOCKED.test(text)) {
+    if (evaluateContactText(text).flagged) {
       throw new BadRequestException('Phone numbers and links are blocked');
     }
     return this.prisma.message.create({

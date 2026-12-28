@@ -9,6 +9,8 @@ import {
   isValidDisputeDecision,
   resolveDisputeSettlement,
 } from '../bookings/dispute.policy.js';
+import { CONTACT_LEAK_RISK_SCORE } from '../core/contact-leak.policy.js';
+import { DUPLICATE_RISK_SCORE } from '../listings/duplicate.policy.js';
 import {
   evaluateListingPrice,
   SUSPICIOUS_PRICE_RISK_SCORE,
@@ -566,14 +568,28 @@ export class AdminService {
       comparables.map((c) => Number(c.price)),
     );
 
+    // Multi-hold guard: approving this hold must not activate a listing
+    // still held for contact leak (T42) or duplication (T41).
+    const otherHoldRisk = Math.max(
+      listing.contactLeakType ? CONTACT_LEAK_RISK_SCORE : 0,
+      listing.duplicateOfId ? DUPLICATE_RISK_SCORE : 0,
+    );
     const nextStatus =
-      decision === 'approve' ? ListingStatus.active : ListingStatus.rejected;
+      decision === 'reject'
+        ? ListingStatus.rejected
+        : otherHoldRisk > 0
+          ? ListingStatus.pending_review
+          : ListingStatus.active;
 
     const oldPrice =
       listing.previousPrice == null ? null : Number(listing.previousPrice);
     await this.prisma.listing.update({
       where: { id: listing.id },
-      data: { status: nextStatus, riskScore: 0, previousPrice: null },
+      data: {
+        status: nextStatus,
+        riskScore: decision === 'approve' ? otherHoldRisk : 0,
+        previousPrice: null,
+      },
     });
 
     await this.prisma.adminAuditLog.create({
@@ -669,13 +685,25 @@ export class AdminService {
         'Listing is not held for duplicate review',
       );
     }
+    // Multi-hold guard: approving duplication must not activate a
+    // listing still held for contact leak (T42) or suspicious price.
+    const otherHoldRisk = Math.max(
+      listing.contactLeakType ? CONTACT_LEAK_RISK_SCORE : 0,
+      listing.riskScore >= SUSPICIOUS_PRICE_RISK_SCORE
+        ? SUSPICIOUS_PRICE_RISK_SCORE
+        : 0,
+    );
     const nextStatus =
-      decision === 'approve' ? ListingStatus.active : ListingStatus.rejected;
+      decision === 'reject'
+        ? ListingStatus.rejected
+        : otherHoldRisk > 0
+          ? ListingStatus.pending_review
+          : ListingStatus.active;
     await this.prisma.listing.update({
       where: { id: listing.id },
       data: {
         status: nextStatus,
-        riskScore: 0,
+        riskScore: decision === 'approve' ? otherHoldRisk : 0,
         duplicateOfId: null,
         duplicateReason: null,
       },
@@ -701,6 +729,109 @@ export class AdminService {
       status: nextStatus,
       matchedListingId: listing.duplicateOfId,
       matchReason: listing.duplicateReason,
+    };
+  }
+
+  async contactLeakListings(adminId: string) {
+    await this.requireAdmin(adminId);
+    const held = await this.prisma.listing.findMany({
+      where: {
+        status: ListingStatus.pending_review,
+        contactLeakType: { not: null },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    return held.map((listing: any) => ({
+      id: listing.id,
+      title: listing.title,
+      description: listing.description,
+      section: listing.section,
+      categoryId: listing.categoryId,
+      price: Number(listing.price),
+      currency: listing.currency,
+      status: listing.status,
+      contactLeakType: listing.contactLeakType,
+      contactLeakSnippet: listing.contactLeakSnippet,
+    }));
+  }
+
+  async resolveContactLeakListing(
+    adminId: string,
+    listingId: string,
+    decision: string,
+  ) {
+    await this.requireAdmin(adminId);
+    if (decision !== 'approve' && decision !== 'reject') {
+      throw new BadRequestException('Decision must be approve or reject');
+    }
+    const listing = await this.prisma.listing.findUnique({
+      where: { id: listingId },
+    });
+    if (!listing) throw new NotFoundException('Listing not found');
+    if (
+      listing.status !== ListingStatus.pending_review ||
+      !listing.contactLeakType
+    ) {
+      throw new BadRequestException(
+        'Listing is not held for contact-leak review',
+      );
+    }
+    // Multi-hold guard: approving contact leak must not activate a
+    // listing still held for duplication (T41) or suspicious price (T39).
+    const otherHoldRisk = Math.max(
+      listing.duplicateOfId ? DUPLICATE_RISK_SCORE : 0,
+      listing.riskScore >= SUSPICIOUS_PRICE_RISK_SCORE
+        ? SUSPICIOUS_PRICE_RISK_SCORE
+        : 0,
+    );
+    const nextStatus =
+      decision === 'reject'
+        ? ListingStatus.rejected
+        : otherHoldRisk > 0
+          ? ListingStatus.pending_review
+          : ListingStatus.active;
+    // Conditional transition: a concurrent/repeat decision updates 0
+    // rows and writes no second audit entry (idempotent).
+    const transitioned = await this.prisma.listing.updateMany({
+      where: {
+        id: listing.id,
+        status: ListingStatus.pending_review,
+        contactLeakType: { not: null },
+      },
+      data: {
+        status: nextStatus,
+        riskScore: decision === 'approve' ? otherHoldRisk : 0,
+        contactLeakType: null,
+        contactLeakSnippet: null,
+        contactLeakApproved: decision === 'approve',
+      },
+    });
+    if (transitioned.count === 0) {
+      throw new BadRequestException(
+        'Listing is not held for contact-leak review',
+      );
+    }
+    await this.prisma.adminAuditLog.create({
+      data: {
+        adminId,
+        action: `listing.contact_leak.${decision}`,
+        entity: 'listing',
+        entityId: listing.id,
+        details: {
+          decision,
+          contactLeakType: listing.contactLeakType,
+          contactLeakSnippet: listing.contactLeakSnippet,
+          title: listing.title,
+          decidedAt: new Date().toISOString(),
+        },
+      },
+    });
+    return {
+      listingId: listing.id,
+      decision,
+      status: nextStatus,
+      contactLeakType: listing.contactLeakType,
+      contactLeakSnippet: listing.contactLeakSnippet,
     };
   }
 }

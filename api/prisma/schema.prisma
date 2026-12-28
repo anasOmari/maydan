@@ -243,6 +243,9 @@ model Listing {
   previousPrice Decimal?        @map("previous_price") @db.Decimal(10, 2)
   duplicateOfId String?         @map("duplicate_of_id") @db.Uuid
   duplicateReason String?       @map("duplicate_reason")
+  contactLeakType String?       @map("contact_leak_type")
+  contactLeakSnippet String?    @map("contact_leak_snippet")
+  contactLeakApproved Boolean   @default(false) @map("contact_leak_approved")
   priceUnit     String          @map("price_unit")
   currency      String          @default("JOD")
   status        ListingStatus   @default(pending_review)

@@ -187,3 +187,36 @@ export function duplicateReasonLabel(reason: string | null | undefined): string 
   if (!reason) return 'غير محدد';
   return DUPLICATE_REASON_LABELS[reason] ?? reason;
 }
+
+export type ContactLeakListing = {
+  id: string;
+  title: string;
+  description: string;
+  section: string;
+  price: number;
+  currency: string;
+  status: string;
+  contactLeakType: string | null;
+  contactLeakSnippet: string | null;
+};
+
+export type ResolveContactLeakResponse = {
+  listingId: string;
+  decision: 'approve' | 'reject';
+  status: string;
+  contactLeakType: string | null;
+  contactLeakSnippet: string | null;
+};
+
+const CONTACT_LEAK_TYPE_LABELS: Record<string, string> = {
+  phone: 'رقم هاتف',
+  messaging_number: 'رقم واتساب/تلغرام',
+  email: 'بريد إلكتروني',
+  url: 'رابط',
+  domain: 'نطاق موقع',
+};
+
+export function contactLeakTypeLabel(type: string | null | undefined): string {
+  if (!type) return 'غير محدد';
+  return CONTACT_LEAK_TYPE_LABELS[type] ?? type;
+}

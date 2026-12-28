@@ -57,6 +57,24 @@ export class AdminController {
     );
   }
 
+  @Get('listings/contact-leaks')
+  contactLeakListings(@Req() req: any) {
+    return this.admin.contactLeakListings(req.user.sub);
+  }
+
+  @Post('listings/:id/contact-leak/resolve')
+  resolveContactLeakListing(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() body: { decision: string },
+  ) {
+    return this.admin.resolveContactLeakListing(
+      req.user.sub,
+      id,
+      body?.decision,
+    );
+  }
+
   @Get('reports/open')
   openReports(@Req() req: any) {
     return this.admin.openReports(req.user.sub);
