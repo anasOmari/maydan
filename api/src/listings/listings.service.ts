@@ -15,7 +15,12 @@ import {
 } from '../core/contact-leak.policy.js';
 import { normalizeArabicText } from '../core/arabic-text.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { resolveImageExt } from './image-content.policy.js';
+import {
+  evaluateImageLimits,
+  IMAGE_TOO_LARGE_MESSAGE_AR,
+  MAX_IMAGE_BYTES,
+  resolveImageExt,
+} from './image-content.policy.js';
 import {
   isAtListingDailyLimit,
   LISTING_DESCRIPTION_TOO_LONG_MESSAGE_AR,
@@ -60,7 +65,6 @@ const DEFAULT_CATEGORY_NAMES: Record<string, string> = {
   farm: 'مزارع وشاليهات',
   market: 'منتجات عامة',
 };
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 /** T46: normalized search columns are internal, never in API responses. */
 function withoutSearchColumns<T extends Record<string, any>>(row: T) {
@@ -418,14 +422,21 @@ export class ListingsService {
     if (!file || !file.buffer || file.buffer.length === 0) {
       throw new BadRequestException('Image file is required');
     }
+    // T79: byte-size cap first (cheap), before sniffing/decoding.
+    if (file.size > MAX_IMAGE_BYTES || file.buffer.length > MAX_IMAGE_BYTES) {
+      throw new BadRequestException(IMAGE_TOO_LARGE_MESSAGE_AR);
+    }
     // T73: declared MIME is attacker-controlled; the bytes must sniff
     // as JPEG/PNG/WebP and match the declared type before any write.
     const ext = resolveImageExt(file.mimetype, file.buffer);
     if (!ext) {
       throw new BadRequestException('Only JPEG, PNG, and WebP images are allowed');
     }
-    if (file.size > MAX_IMAGE_BYTES || file.buffer.length > MAX_IMAGE_BYTES) {
-      throw new BadRequestException('Image exceeds 5MB limit');
+    // T79: dimension/pixel caps from the header, before contact scan,
+    // fingerprinting or any storage write (decompression-bomb gate).
+    const limits = evaluateImageLimits(ext, file.buffer, file.size);
+    if (!limits.ok) {
+      throw new BadRequestException(limits.messageAr);
     }
 
     // Inspect filename, optional OCR text, and embedded ASCII metadata/chunks for phone numbers or links.

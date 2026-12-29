@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   bookingStatusLabel,
   contactLeakTypeLabel,
@@ -25,6 +25,11 @@ import {
   type UserBanResponse,
 } from './admin.domain';
 import AuditLogSection from './audit-log-section';
+import {
+  ADMIN_NOT_ADMIN_MESSAGE_AR,
+  AdminSession,
+  AdminSessionExpiredError,
+} from './admin.session';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
 
@@ -38,7 +43,9 @@ export default function AdminPage() {
   const [contactLeaks, setContactLeaks] = useState<ContactLeakListing[]>([]);
   const [stolenPhotos, setStolenPhotos] = useState<StolenPhotoListing[]>([]);
   const [banReasons, setBanReasons] = useState<Record<string, string>>({});
-  const [token, setToken] = useState('');
+  const [accessInput, setAccessInput] = useState('');
+  const [refreshInput, setRefreshInput] = useState('');
+  const [sessionMessage, setSessionMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -46,80 +53,140 @@ export default function AdminPage() {
   // succeeds with this token (API enforces admin regardless).
   const [isAdmin, setIsAdmin] = useState(false);
 
-  async function loadAll(t: string) {
-    if (!t.trim()) return;
+  // T80: session logic (single-flight refresh, retry once, logout
+  // clearing storage) lives in admin.session.ts; the page only
+  // renders state. Sections render only when isAdmin, which is set
+  // solely after an admin-only endpoint succeeds.
+  const sessionRef = useRef<AdminSession | null>(null);
+  function session(): AdminSession {
+    sessionRef.current ??= new AdminSession(
+      API,
+      window.localStorage,
+      undefined,
+      (messageAr) => {
+        setIsAdmin(false);
+        setSessionMessage(messageAr);
+        setAccessInput('');
+        setRefreshInput('');
+        clearData();
+      },
+    );
+    return sessionRef.current;
+  }
+
+  // Stable identity: the audit section reloads when its fetcher changes.
+  const auditFetch = useCallback(
+    (path: string) => session().authedFetch(path),
+    // session() is ref-backed; identity must not change per render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  function clearData() {
+    setItems([]);
+    setReports([]);
+    setDisputes([]);
+    setUsers([]);
+    setSuspicious([]);
+    setDuplicates([]);
+    setContactLeaks([]);
+    setStolenPhotos([]);
+  }
+
+  async function login() {
+    setSessionMessage('');
+    session().save({
+      accessToken: accessInput.trim(),
+      refreshToken: refreshInput.trim(),
+    });
+    await loadAll();
+  }
+
+  async function logout() {
+    await session().logout();
+    setIsAdmin(false);
+    clearData();
+    setAccessInput('');
+    setRefreshInput('');
+    setSessionMessage('تم تسجيل الخروج.');
+  }
+
+  async function loadAll() {
+    if (!session().tokens().accessToken) return;
     setLoading(true);
     setError('');
     try {
-      const headers = { Authorization: `Bearer ${t}` };
+      const authed = (path: string) => session().authedFetch(path);
       const [listingsRes, reportsRes, disputesRes, usersRes, suspiciousRes, duplicatesRes, contactLeaksRes, stolenPhotosRes] =
         await Promise.all([
-          fetch(`${API}/admin/listings/pending`, { headers }),
-          fetch(`${API}/admin/reports/open`, { headers }),
-          fetch(`${API}/admin/disputes/open`, { headers }),
-          fetch(`${API}/admin/users/flagged`, { headers }),
-          fetch(`${API}/admin/listings/suspicious-price`, { headers }),
-          fetch(`${API}/admin/listings/duplicates`, { headers }),
-          fetch(`${API}/admin/listings/contact-leaks`, { headers }),
-          fetch(`${API}/admin/listings/stolen-photos`, { headers }),
+          authed('/admin/listings/pending'),
+          authed('/admin/reports/open'),
+          authed('/admin/disputes/open'),
+          authed('/admin/users/flagged'),
+          authed('/admin/listings/suspicious-price'),
+          authed('/admin/listings/duplicates'),
+          authed('/admin/listings/contact-leaks'),
+          authed('/admin/listings/stolen-photos'),
         ]);
+      if (!session().tokens().accessToken) return; // logged out mid-load
+      if (listingsRes.status === 403) {
+        // Authenticated but not an admin: never show admin sections.
+        setIsAdmin(false);
+        clearData();
+        setSessionMessage(ADMIN_NOT_ADMIN_MESSAGE_AR);
+        return;
+      }
       if (!listingsRes.ok) {
         setIsAdmin(false);
         setError(`خطأ تحميل الإعلانات (${listingsRes.status})`);
         return;
       }
       setIsAdmin(true);
-      if (!reportsRes.ok) {
-        setError(`خطأ تحميل البلاغات (${reportsRes.status})`);
-        return;
-      }
-      if (!disputesRes.ok) {
-        setError(`خطأ تحميل النزاعات (${disputesRes.status})`);
-        return;
-      }
-      if (!usersRes.ok) {
-        setError(`خطأ تحميل المستخدمين (${usersRes.status})`);
-        return;
-      }
-      if (!suspiciousRes.ok) {
-        setError(`خطأ تحميل الأسعار المشبوهة (${suspiciousRes.status})`);
-        return;
+      setSessionMessage('');
+      const queues: [Response, string][] = [
+        [reportsRes, 'البلاغات'],
+        [disputesRes, 'النزاعات'],
+        [usersRes, 'المستخدمين'],
+        [suspiciousRes, 'الأسعار المشبوهة'],
+        [duplicatesRes, 'الإعلانات المكررة'],
+        [contactLeaksRes, 'تسريبات التواصل'],
+        [stolenPhotosRes, 'الصور المسروقة'],
+      ];
+      for (const [res, label] of queues) {
+        if (!res.ok) {
+          setError(`خطأ تحميل ${label} (${res.status})`);
+          return;
+        }
       }
       setItems(await listingsRes.json());
       setReports(await reportsRes.json());
       setDisputes(await disputesRes.json());
       setUsers(await usersRes.json());
-      if (!duplicatesRes.ok) {
-        setError(`خطأ تحميل الإعلانات المكررة (${duplicatesRes.status})`);
-        return;
-      }
-      if (!contactLeaksRes.ok) {
-        setError(`خطأ تحميل تسريبات التواصل (${contactLeaksRes.status})`);
-        return;
-      }
-      if (!stolenPhotosRes.ok) {
-        setError(`خطأ تحميل الصور المسروقة (${stolenPhotosRes.status})`);
-        return;
-      }
       setSuspicious(await suspiciousRes.json());
       setDuplicates(await duplicatesRes.json());
       setContactLeaks(await contactLeaksRes.json());
       setStolenPhotos(await stolenPhotosRes.json());
-    } catch {
-      setIsAdmin(false);
-      setError('تعذر الاتصال بالخادم');
+    } catch (e) {
+      // Expired/banned already surfaced via onExpired -> login view.
+      if (!(e instanceof AdminSessionExpiredError)) {
+        setError(
+          e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
+            ? e.message
+            : 'تعذر الاتصال بالخادم',
+        );
+      }
     } finally {
       setLoading(false);
     }
   }
 
   async function actListing(id: string, status: string) {
+    try {
     setError('');
-    const r = await fetch(`${API}/admin/listings/${id}/status`, {
+    const r = await session().authedFetch(`/admin/listings/${id}/status`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ status }),
     });
@@ -127,17 +194,26 @@ export default function AdminPage() {
       setError(`تعذر تحديث الإعلان (${r.status})`);
       return;
     }
-    await loadAll(token);
+    await loadAll();
+    } catch (e) {
+      if (!(e instanceof AdminSessionExpiredError)) {
+        setError(
+          e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
+            ? e.message
+            : 'تعذر الاتصال بالخادم',
+        );
+      }
+    }
   }
 
   async function resolveReport(id: string, decision: 'confirm' | 'dismiss') {
+    try {
     setError('');
     setNotice('');
-    const r = await fetch(`${API}/admin/reports/${id}/resolve`, {
+    const r = await session().authedFetch(`/admin/reports/${id}/resolve`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ decision }),
     });
@@ -152,17 +228,26 @@ export default function AdminPage() {
     setNotice(
       `تمت معالجة البلاغ (${result.status}) — البلاغات المؤكدة على الإعلان: ${result.confirmedReportsCount} — حالة الإعلان: ${listingStatusLabel(result.listingStatus)}${suspendedText}`,
     );
-    await loadAll(token);
+    await loadAll();
+    } catch (e) {
+      if (!(e instanceof AdminSessionExpiredError)) {
+        setError(
+          e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
+            ? e.message
+            : 'تعذر الاتصال بالخادم',
+        );
+      }
+    }
   }
 
   async function resolveDispute(bookingId: string, decision: DisputeDecision) {
+    try {
     setError('');
     setNotice('');
-    const r = await fetch(`${API}/admin/disputes/${bookingId}/resolve`, {
+    const r = await session().authedFetch(`/admin/disputes/${bookingId}/resolve`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ decision }),
     });
@@ -174,18 +259,27 @@ export default function AdminPage() {
     setNotice(
       `تم حسم النزاع (${disputeDecisionLabel(result.decision)}) — الحالة: ${bookingStatusLabel(result.status)} — المسترد للزبون: ${result.refundAmount} ${result.currency} — المحرر لمقدم الخدمة: ${result.providerReleasedAmount} ${result.currency}`,
     );
-    await loadAll(token);
+    await loadAll();
+    } catch (e) {
+      if (!(e instanceof AdminSessionExpiredError)) {
+        setError(
+          e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
+            ? e.message
+            : 'تعذر الاتصال بالخادم',
+        );
+      }
+    }
   }
 
   async function toggleUserBan(userId: string, action: 'ban' | 'reinstate') {
+    try {
     setError('');
     setNotice('');
     const reason = (banReasons[userId] ?? '').trim();
-    const r = await fetch(`${API}/admin/users/${userId}/${action}`, {
+    const r = await session().authedFetch(`/admin/users/${userId}/${action}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(
         action === 'ban'
@@ -201,22 +295,30 @@ export default function AdminPage() {
     setNotice(
       `تم تحديث حالة المستخدم — الحالة الحالية: ${userBanStatusLabel(result.banStatus)} — السبب: ${result.reason}`,
     );
-    await loadAll(token);
+    await loadAll();
+    } catch (e) {
+      if (!(e instanceof AdminSessionExpiredError)) {
+        setError(
+          e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
+            ? e.message
+            : 'تعذر الاتصال بالخادم',
+        );
+      }
+    }
   }
 
   async function resolveSuspicious(
     listingId: string,
     decision: 'approve' | 'reject',
   ) {
+    try {
     setError('');
     setNotice('');
-    const r = await fetch(
-      `${API}/admin/listings/${listingId}/suspicious-price/resolve`,
+    const r = await session().authedFetch(`/admin/listings/${listingId}/suspicious-price/resolve`,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ decision }),
       },
@@ -229,22 +331,30 @@ export default function AdminPage() {
     setNotice(
       `تم حسم السعر المشبوه (${result.decision}) — الحالة: ${listingStatusLabel(result.status)} — السعر: ${result.price} — الوسيط: ${result.median ?? '-'} — النسبة: ${result.ratio ?? '-'}`,
     );
-    await loadAll(token);
+    await loadAll();
+    } catch (e) {
+      if (!(e instanceof AdminSessionExpiredError)) {
+        setError(
+          e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
+            ? e.message
+            : 'تعذر الاتصال بالخادم',
+        );
+      }
+    }
   }
 
   async function resolveDuplicate(
     listingId: string,
     decision: 'approve' | 'reject',
   ) {
+    try {
     setError('');
     setNotice('');
-    const r = await fetch(
-      `${API}/admin/listings/${listingId}/duplicate/resolve`,
+    const r = await session().authedFetch(`/admin/listings/${listingId}/duplicate/resolve`,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ decision }),
       },
@@ -257,22 +367,30 @@ export default function AdminPage() {
     setNotice(
       `تم حسم الإعلان المكرر (${result.decision}) — الحالة: ${listingStatusLabel(result.status)} — سبب التطابق: ${duplicateReasonLabel(result.matchReason)}`,
     );
-    await loadAll(token);
+    await loadAll();
+    } catch (e) {
+      if (!(e instanceof AdminSessionExpiredError)) {
+        setError(
+          e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
+            ? e.message
+            : 'تعذر الاتصال بالخادم',
+        );
+      }
+    }
   }
 
   async function resolveContactLeak(
     listingId: string,
     decision: 'approve' | 'reject',
   ) {
+    try {
     setError('');
     setNotice('');
-    const r = await fetch(
-      `${API}/admin/listings/${listingId}/contact-leak/resolve`,
+    const r = await session().authedFetch(`/admin/listings/${listingId}/contact-leak/resolve`,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ decision }),
       },
@@ -285,22 +403,30 @@ export default function AdminPage() {
     setNotice(
       `تم حسم تسريب التواصل (${result.decision}) — الحالة: ${listingStatusLabel(result.status)} — النوع: ${contactLeakTypeLabel(result.contactLeakType)}`,
     );
-    await loadAll(token);
+    await loadAll();
+    } catch (e) {
+      if (!(e instanceof AdminSessionExpiredError)) {
+        setError(
+          e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
+            ? e.message
+            : 'تعذر الاتصال بالخادم',
+        );
+      }
+    }
   }
 
   async function resolveStolenPhoto(
     listingId: string,
     decision: 'approve' | 'reject',
   ) {
+    try {
     setError('');
     setNotice('');
-    const r = await fetch(
-      `${API}/admin/listings/${listingId}/stolen-photo/resolve`,
+    const r = await session().authedFetch(`/admin/listings/${listingId}/stolen-photo/resolve`,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ decision }),
       },
@@ -313,32 +439,64 @@ export default function AdminPage() {
     setNotice(
       `تم حسم الصورة المسروقة (${result.decision}) — الحالة: ${listingStatusLabel(result.status)} — صور مطابقة: ${result.flaggedCount}`,
     );
-    await loadAll(token);
+    await loadAll();
+    } catch (e) {
+      if (!(e instanceof AdminSessionExpiredError)) {
+        setError(
+          e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
+            ? e.message
+            : 'تعذر الاتصال بالخادم',
+        );
+      }
+    }
   }
 
   useEffect(() => {
-    const t = localStorage.getItem('adminToken') ?? '';
-    setToken(t);
-    if (t) loadAll(t);
+    const stored = session().tokens();
+    setAccessInput(stored.accessToken);
+    setRefreshInput(stored.refreshToken);
+    if (stored.accessToken) loadAll();
+    // Run once on mount: restore the stored session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
     <main dir="rtl" style={{ fontFamily: 'sans-serif', padding: 24, maxWidth: 920 }}>
       <h1>ميدان — لوحة الأدمن</h1>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-        <input
-          placeholder="توكن الأدمن"
-          value={token}
-          style={{ width: 420, padding: 8 }}
-          onChange={(e) => {
-            setToken(e.target.value);
-            localStorage.setItem('adminToken', e.target.value);
-          }}
-        />
-        <button onClick={() => loadAll(token)} style={{ padding: '8px 16px' }}>
-          تحديث البيانات
-        </button>
-      </div>
+      {sessionMessage && (
+        <p style={{ background: '#fff3e0', padding: 10, border: '1px solid #fb8c00' }}>
+          {sessionMessage}
+        </p>
+      )}
+      {!isAdmin && (
+        <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+          <input
+            placeholder="توكن الوصول (access token)"
+            value={accessInput}
+            style={{ width: 320, padding: 8 }}
+            onChange={(e) => setAccessInput(e.target.value)}
+          />
+          <input
+            placeholder="توكن التجديد (refresh token)"
+            value={refreshInput}
+            style={{ width: 320, padding: 8 }}
+            onChange={(e) => setRefreshInput(e.target.value)}
+          />
+          <button onClick={login} style={{ padding: '8px 16px' }}>
+            تسجيل الدخول
+          </button>
+        </div>
+      )}
+      {isAdmin && (
+        <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+          <button onClick={() => loadAll()} style={{ padding: '8px 16px' }}>
+            تحديث البيانات
+          </button>
+          <button onClick={logout} style={{ padding: '8px 16px' }}>
+            تسجيل الخروج
+          </button>
+        </div>
+      )}
 
       {loading && <p>جاري التحميل...</p>}
       {error && <p style={{ color: 'crimson' }}>{error}</p>}
@@ -348,6 +506,8 @@ export default function AdminPage() {
         </p>
       )}
 
+      {isAdmin && (
+        <>
       <section style={{ marginTop: 24 }}>
         <h2>طابور الأسعار المشبوهة ({suspicious.length})</h2>
         {!loading && suspicious.length === 0 && !error && (
@@ -620,7 +780,7 @@ export default function AdminPage() {
         ))}
       </section>
 
-      <AuditLogSection token={token} visible={isAdmin} />
+      <AuditLogSection visible={isAdmin} authedFetch={auditFetch} />
 
       <section style={{ marginTop: 32 }}>
         <h2>الإعلانات المعلقة ({items.length})</h2>
@@ -642,6 +802,8 @@ export default function AdminPage() {
           </div>
         ))}
       </section>
+        </>
+      )}
     </main>
   );
 }

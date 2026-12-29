@@ -8,8 +8,6 @@ import {
   type AuditLogPage,
 } from './admin.domain';
 
-const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
-
 /**
  * T76 audit-log section. Rendered only for a verified admin token
  * (the parent sets `visible` after an admin-only endpoint succeeds);
@@ -17,11 +15,13 @@ const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
  * Presentation only: filters/pagination/labels come from domain.
  */
 export default function AuditLogSection({
-  token,
   visible,
+  authedFetch,
 }: {
-  token: string;
   visible: boolean;
+  // T80: goes through AdminSession (401 -> single-flight refresh ->
+  // retry once); this section never touches raw tokens.
+  authedFetch: (path: string) => Promise<Response>;
 }) {
   const [filters, setFilters] = useState<AuditLogFilters>({
     entity: '',
@@ -34,13 +34,11 @@ export default function AuditLogSection({
 
   const load = useCallback(
     async (nextFilters: AuditLogFilters, offset: number) => {
-      if (!token.trim()) return;
       setLoading(true);
       setError('');
       try {
-        const res = await fetch(
-          `${API}/admin/audit-logs?${auditLogQuery(nextFilters, offset)}`,
-          { headers: { Authorization: `Bearer ${token}` } },
+        const res = await authedFetch(
+          `/admin/audit-logs?${auditLogQuery(nextFilters, offset)}`,
         );
         if (!res.ok) {
           setError(`تعذر تحميل سجل التدقيق (${res.status})`);
@@ -48,14 +46,18 @@ export default function AuditLogSection({
           return;
         }
         setPage((await res.json()) as AuditLogPage);
-      } catch {
-        setError('تعذر الاتصال بالخادم لتحميل سجل التدقيق');
+      } catch (e) {
+        setError(
+          e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
+            ? e.message
+            : 'تعذر الاتصال بالخادم لتحميل سجل التدقيق',
+        );
         setPage(null);
       } finally {
         setLoading(false);
       }
     },
-    [token],
+    [authedFetch],
   );
 
   useEffect(() => {

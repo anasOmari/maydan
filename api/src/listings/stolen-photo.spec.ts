@@ -256,7 +256,10 @@ describe('Stolen-photo listing hold (T43)', () => {
       size: 64,
       originalname: `${label}.jpg`,
       buffer: Buffer.concat([
-        Buffer.from([0xff, 0xd8, 0xff]),
+        // SOI + SOF0 declaring 800x600 (T79 header gate), then label
+        // bytes keep fingerprints distinct per photo.
+        Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x02, 0x58, 0x03, 0x20, 0x03]),
+        Buffer.alloc(9),
         Buffer.from(label.repeat(8)),
       ]),
     });

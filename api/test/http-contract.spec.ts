@@ -8,6 +8,7 @@ import { AdminService } from '../src/admin/admin.service.js';
 import { AuthController } from '../src/auth/auth.controller.js';
 import { AuthGuard } from '../src/auth/auth.guard.js';
 import { AuthService } from '../src/auth/auth.service.js';
+import { SessionRateLimitGuard } from '../src/auth/session-rate-limit.guard.js';
 import { TokenService } from '../src/auth/token.service.js';
 import { ErrorContractFilter } from '../src/core/error-contract.filter.js';
 import { RateLimitGuard } from '../src/core/rate-limit.guard.js';
@@ -98,6 +99,49 @@ function makeFakePrisma() {
   return client;
 }
 
+const storageWrites: string[] = [];
+
+async function buildApp() {
+  const moduleRef = await Test.createTestingModule({
+    controllers: [AuthController, AdminController, ListingsController],
+    providers: [
+      AuthService,
+      TokenService,
+      AuthGuard,
+      SessionRateLimitGuard,
+      AdminService,
+      ListingsService,
+      { provide: PrismaService, useValue: makeFakePrisma() },
+      {
+        provide: StorageService,
+        useValue: {
+          uploadListingImage: async ({ filename }: any) => {
+            storageWrites.push(filename);
+            return {
+              url: `https://cdn.example/${filename}`,
+              provider: 'supabase',
+            };
+          },
+        },
+      },
+      { provide: APP_GUARD, useClass: RateLimitGuard },
+      { provide: APP_FILTER, useClass: ErrorContractFilter },
+    ],
+  }).compile();
+  const app = moduleRef.createNestApplication();
+  await app.init();
+  return { app, tokens: moduleRef.get(TokenService) };
+}
+
+/** SOI + SOF0 (800x600) + label bytes: a header-legitimate JPEG. */
+function legitJpeg(label = 'maydan-contract-test'): Buffer {
+  return Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x02, 0x58, 0x03, 0x20, 0x03]),
+    Buffer.alloc(9),
+    Buffer.from(label),
+  ]);
+}
+
 describe('T77 HTTP contract (supertest)', () => {
   let app: INestApplication;
   let tokens: TokenService;
@@ -105,31 +149,7 @@ describe('T77 HTTP contract (supertest)', () => {
   let adminAccess: string;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({
-      controllers: [AuthController, AdminController, ListingsController],
-      providers: [
-        AuthService,
-        TokenService,
-        AuthGuard,
-        AdminService,
-        ListingsService,
-        { provide: PrismaService, useValue: makeFakePrisma() },
-        {
-          provide: StorageService,
-          useValue: {
-            uploadListingImage: async ({ filename }: any) => ({
-              url: `https://cdn.example/${filename}`,
-              provider: 'supabase',
-            }),
-          },
-        },
-        { provide: APP_GUARD, useClass: RateLimitGuard },
-        { provide: APP_FILTER, useClass: ErrorContractFilter },
-      ],
-    }).compile();
-    app = moduleRef.createNestApplication();
-    await app.init();
-    tokens = moduleRef.get(TokenService);
+    ({ app, tokens } = await buildApp());
     userAccess = (await tokens.issue('user-1')).accessToken;
     adminAccess = (await tokens.issue('admin-1')).accessToken;
   });
@@ -211,10 +231,7 @@ describe('T77 HTTP contract (supertest)', () => {
   });
 
   it('POST /listings/:id/images: 401 anon, disguised HTML 400, real JPEG ok', async () => {
-    const jpeg = Buffer.concat([
-      Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
-      Buffer.from('maydan-contract-test'),
-    ]);
+    const jpeg = legitJpeg();
     await http()
       .post('/listings/l-1/images')
       .attach('file', jpeg, { filename: 'a.jpg', contentType: 'image/jpeg' })
@@ -237,5 +254,78 @@ describe('T77 HTTP contract (supertest)', () => {
       .expect(201);
     expect(ok.body.url).toContain('https://cdn.example/');
     expect(ok.body.listingStatus).toBe('active');
+  });
+
+  it('T78: legit refresh ok, hammering one token -> Arabic 429 + Retry-After, token never logged', async () => {
+    const fresh = await buildApp();
+    try {
+      const http2 = () => request(fresh.app.getHttpServer());
+      const issued = await fresh.tokens.issue('user-1');
+      // Legitimate single refresh on 401 must not break.
+      const rotated = await http2()
+        .post('/auth/refresh')
+        .send({ refreshToken: issued.refreshToken })
+        .expect(201);
+      expect(rotated.body.refreshToken).toBeTruthy();
+
+      const secret = 'hammered-secret-token-value';
+      const captured: string[] = [];
+      const origOut = process.stdout.write.bind(process.stdout);
+      const origErr = process.stderr.write.bind(process.stderr);
+      (process.stdout as any).write = (c: any) => (captured.push(String(c)), true);
+      (process.stderr as any).write = (c: any) => (captured.push(String(c)), true);
+      let limited: any;
+      try {
+        for (let i = 0; i < 10; i++) {
+          await http2().post('/auth/refresh').send({ refreshToken: secret }).expect(401);
+        }
+        limited = await http2().post('/auth/refresh').send({ refreshToken: secret }).expect(429);
+        // Logout has its own fingerprint bucket, same strict cap.
+        for (let i = 0; i < 10; i++) {
+          await http2().post('/auth/logout').send({ refreshToken: secret }).expect(201);
+        }
+        await http2().post('/auth/logout').send({ refreshToken: secret }).expect(429);
+      } finally {
+        (process.stdout as any).write = origOut;
+        (process.stderr as any).write = origErr;
+      }
+      expect(limited.body.code).toBe('TOO_MANY_REQUESTS');
+      expect(limited.body.message).toMatch(/[\u0600-\u06FF]/);
+      expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+      expect(limited.body.retryAfterSec).toBeGreaterThan(0);
+      expect(JSON.stringify(limited.body)).not.toContain(secret);
+      expect(captured.join('')).not.toContain(secret);
+    } finally {
+      await fresh.app.close();
+    }
+  });
+
+  it('T79: huge-dimension tiny PNG -> Arabic 400 before any storage write; legit JPEG writes', async () => {
+    const writesBefore = storageWrites.length;
+    const bomb = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bomb, 0);
+    bomb.writeUInt32BE(13, 8);
+    bomb.write('IHDR', 12, 'ascii');
+    bomb.writeUInt32BE(60_000, 16);
+    bomb.writeUInt32BE(60_000, 20);
+    const res = await http()
+      .post('/listings/l-1/images')
+      .set('Authorization', `Bearer ${userAccess}`)
+      .attach('file', bomb, { filename: 'bomb.png', contentType: 'image/png' })
+      .expect(400);
+    expect(res.body.code).toBe('BAD_REQUEST');
+    expect(res.body.message).toMatch(/[\u0600-\u06FF]/);
+    expect(storageWrites.length).toBe(writesBefore);
+
+    const ok = await http()
+      .post('/listings/l-1/images')
+      .set('Authorization', `Bearer ${userAccess}`)
+      .attach('file', legitJpeg('t79-legit'), {
+        filename: 'ok.jpg',
+        contentType: 'image/jpeg',
+      })
+      .expect(201);
+    expect(ok.body.url).toContain('https://cdn.example/');
+    expect(storageWrites.length).toBe(writesBefore + 1);
   });
 });
