@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { createHash, randomInt } from 'crypto';
 import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
+import { DELETED_USER_MESSAGE_AR } from '../users/account-deletion.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   isAtOtpRequestLimit,
@@ -30,11 +31,20 @@ export class AuthService {
     return createHash('sha256').update(code).digest('hex');
   }
 
+  /**
+   * T83: a deleted account's phone is refused Arabic at OTP request
+   * and verify — never a fresh account, never resurrection (the
+   * row/phone are retained). Deleted is checked before banned
+   * because deletion also flips isActive false.
+   */
   private async assertPhoneNotBanned(phone: string) {
     const existing = await this.prisma.user.findUnique({
       where: { phone },
-      select: { isActive: true },
+      select: { isActive: true, deletedAt: true },
     });
+    if (existing?.deletedAt) {
+      throw new ForbiddenException(DELETED_USER_MESSAGE_AR);
+    }
     if (existing && !existing.isActive) {
       throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
     }
@@ -109,6 +119,9 @@ export class AuthService {
       update: {},
       create: { phone },
     });
+    if (user.deletedAt) {
+      throw new ForbiddenException(DELETED_USER_MESSAGE_AR);
+    }
     if (!user.isActive) {
       throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
     }

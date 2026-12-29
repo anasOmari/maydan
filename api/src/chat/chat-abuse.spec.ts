@@ -33,7 +33,11 @@ function makeHarness() {
     `${convB}:${sender}`,
     `${convA}:${banned}`,
   ]);
-  const state = { messages: [] as Array<Record<string, any>> };
+  const state = {
+    messages: [] as Array<Record<string, any>>,
+    // T82: send touches conversation.updatedAt (inbox order).
+    conversationUpdates: [] as Array<Record<string, any>>,
+  };
   let seq = 0;
   let chain: Promise<unknown> = Promise.resolve();
 
@@ -59,7 +63,16 @@ function makeHarness() {
     message: messageClient,
     $transaction: (fn: any) => {
       const run = chain.then(() =>
-        fn({ message: messageClient, $queryRaw: async () => [] }),
+        fn({
+          message: messageClient,
+          conversation: {
+            update: async (args: any) => {
+              state.conversationUpdates.push(args);
+              return args;
+            },
+          },
+          $queryRaw: async () => [],
+        }),
       );
       chain = run.catch(() => undefined);
       return run;

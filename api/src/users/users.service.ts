@@ -1,11 +1,18 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  ACCOUNT_ACTIVE_BOOKING_STATUSES,
+  ACCOUNT_DELETE_ADMIN_MESSAGE_AR,
+  ACCOUNT_NOT_FOUND_MESSAGE_AR,
+  accountDeletionBlockMessage,
+} from './account-deletion.policy.js';
 import {
   parseSelfRoleCode,
   ROLE_INVALID_MESSAGE_AR,
@@ -70,5 +77,108 @@ export class UsersService {
       });
     });
     return this.me(userId);
+  }
+
+  /**
+   * T83: delete my account (soft delete). One transaction under the
+   * user row lock: blockers first (active bookings / open disputes
+   * / unsettled escrow involving me as customer, delegate or
+   * seller -> Arabic 409, nothing written; admin accounts -> 409,
+   * admin unaffected), then hide my listings (deactivated +
+   * deletedAt, original deletedAt kept on already-deactivated
+   * rows), revoke ALL sessions + refresh tokens, remove push
+   * tokens and pending OTP codes, and set deletedAt + isActive
+   * false. OTP login with the same phone afterwards is refused
+   * Arabic (auth policy), never a fresh/resurrected account.
+   * Repeat with a still-valid access JWT is idempotent. A banned
+   * user may delete; the retained phone blocks ban escape.
+   */
+  async deleteMe(userId: string, now: Date = new Date()) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: { phone: true, deletedAt: true },
+      });
+      if (!user) {
+        throw new NotFoundException(ACCOUNT_NOT_FOUND_MESSAGE_AR);
+      }
+      if (user.deletedAt) {
+        return {
+          deleted: true,
+          alreadyDeleted: true,
+          deletedAt: user.deletedAt,
+          listingsHidden: 0,
+          sessionsRevoked: 0,
+          refreshTokensRevoked: 0,
+          pushTokensRemoved: 0,
+        };
+      }
+      const adminRole = await tx.userRole.findFirst({
+        where: { userId, role: { code: 'admin' } },
+      });
+      if (adminRole) {
+        throw new ConflictException(ACCOUNT_DELETE_ADMIN_MESSAGE_AR);
+      }
+      const involved = {
+        OR: [
+          { customerId: userId },
+          { delegateId: userId },
+          { listing: { sellerId: userId } },
+        ],
+      };
+      const [activeBookings, openDisputes, unsettledEscrowPayments] =
+        await Promise.all([
+          tx.booking.count({
+            where: {
+              ...involved,
+              status: { in: [...ACCOUNT_ACTIVE_BOOKING_STATUSES] },
+            },
+          }),
+          tx.booking.count({ where: { ...involved, status: 'disputed' } }),
+          tx.payment.count({
+            where: { status: 'held_in_escrow', booking: involved },
+          }),
+        ]);
+      const blockMessage = accountDeletionBlockMessage({
+        activeBookings,
+        openDisputes,
+        unsettledEscrowPayments,
+      });
+      if (blockMessage) {
+        throw new ConflictException(blockMessage);
+      }
+      const listings = await tx.listing.updateMany({
+        where: { sellerId: userId, deletedAt: null },
+        data: { status: 'deactivated', deletedAt: now },
+      });
+      const sessions = await tx.userSession.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      const refreshTokens = await tx.refreshToken.updateMany({
+        where: { session: { userId }, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      const pushTokens = await tx.pushToken.deleteMany({
+        where: { userId },
+      });
+      await tx.otpCode.deleteMany({
+        where: { phone: user.phone, consumedAt: null },
+      });
+      await tx.user.update({
+        where: { id: userId },
+        data: { deletedAt: now, isActive: false },
+      });
+      return {
+        deleted: true,
+        alreadyDeleted: false,
+        deletedAt: now,
+        listingsHidden: listings.count,
+        sessionsRevoked: sessions.count,
+        refreshTokensRevoked: refreshTokens.count,
+        pushTokensRemoved: pushTokens.count,
+      };
+    });
   }
 }

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   Injectable,
@@ -48,6 +49,13 @@ import {
   browsePageMeta,
   parseBrowsePagination,
 } from './browse-pagination.policy.js';
+import {
+  isAlreadyDeactivated,
+  LISTING_DEACTIVATE_NOT_FOUND_MESSAGE_AR,
+  LISTING_DEACTIVATE_NOT_OWNER_MESSAGE_AR,
+  listingDeactivationBlockMessage,
+} from './listing-deactivation.policy.js';
+import { DELETED_USER_MESSAGE_AR } from '../users/account-deletion.policy.js';
 import {
   browseOrderBy,
   escapeBrowseSearchText,
@@ -566,17 +574,88 @@ export class ListingsService {
     };
   }
 
+  /**
+   * T81: owner deactivates/deletes own listing (soft delete:
+   * status 'deactivated' + deletedAt). Hidden from browse/search
+   * (active+deletedAt predicate above) and favorites (T57 policy).
+   * Non-owner 403, banned/deleted owner 403, blocked Arabic 409
+   * while paid/active bookings or an open dispute exist (policy).
+   * Idempotent: a repeat keeps the original deletedAt. The listing
+   * row is locked FOR UPDATE so a booking cannot slip in between
+   * the blocker check and the status flip.
+   */
+  async deactivate(sellerId: string, listingId: string, now: Date = new Date()) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM listings WHERE id = ${listingId}::uuid FOR UPDATE`;
+      const seller = await tx.user.findUnique({
+        where: { id: sellerId },
+        select: { isActive: true, deletedAt: true },
+      });
+      if (seller?.deletedAt) {
+        throw new ForbiddenException(DELETED_USER_MESSAGE_AR);
+      }
+      if (seller && !seller.isActive) {
+        throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+      }
+      const listing = await tx.listing.findUnique({
+        where: { id: listingId },
+      });
+      if (!listing) {
+        throw new NotFoundException(LISTING_DEACTIVATE_NOT_FOUND_MESSAGE_AR);
+      }
+      if (listing.sellerId !== sellerId) {
+        throw new ForbiddenException(LISTING_DEACTIVATE_NOT_OWNER_MESSAGE_AR);
+      }
+      if (isAlreadyDeactivated(listing)) {
+        return {
+          id: listing.id,
+          status: listing.status,
+          deactivated: true,
+          alreadyDeactivated: true,
+          deletedAt: listing.deletedAt,
+        };
+      }
+      const bookings = await tx.booking.findMany({
+        where: {
+          listingId,
+          status: {
+            in: ['pending_payment', 'confirmed', 'in_progress', 'disputed'],
+          },
+        },
+        select: { status: true, payments: { select: { status: true } } },
+      });
+      const blockMessage = listingDeactivationBlockMessage(bookings as any);
+      if (blockMessage) {
+        throw new ConflictException(blockMessage);
+      }
+      const updated = await tx.listing.update({
+        where: { id: listing.id },
+        data: { status: ListingStatus.deactivated, deletedAt: now },
+      });
+      return {
+        id: updated.id,
+        status: updated.status,
+        deactivated: true,
+        alreadyDeactivated: false,
+        deletedAt: updated.deletedAt,
+      };
+    });
+  }
+
   async browse(query: any) {
     const pagination = parseBrowsePagination(query);
     const filters = parseBrowseFilters(query);
     const where: any = {
       status: ListingStatus.active,
+      // T81/T83: deactivated (soft-deleted) listings and listings of
+      // deleted sellers never surface in browse or search (same where).
+      deletedAt: null,
       // T47 trust filter: verifiedOnly narrows the same seller relation
       // to KYC-verified sellers; banned (inactive) sellers stay excluded
       // in every mode, and the same where feeds count + findMany.
       seller: filters.verifiedOnly
-        ? { isActive: true, kycStatus: 'verified' }
-        : { isActive: true },
+        ? { isActive: true, deletedAt: null, kycStatus: 'verified' }
+        : { isActive: true, deletedAt: null },
     };
     if (query?.section !== undefined) {
       if (!SECTIONS.includes(query.section)) {

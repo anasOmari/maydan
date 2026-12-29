@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -33,6 +34,14 @@ export class ListingsController {
   @Post()
   create(@Req() req: any, @Body() body: any) {
     return this.listings.create(req.user.sub, body);
+  }
+
+  // T81: owner deactivate/delete own listing (soft delete, idempotent).
+  @UseGuards(AuthGuard)
+  @Post(':id/deactivate')
+  @Delete(':id')
+  deactivate(@Req() req: any, @Param('id') id: string) {
+    return this.listings.deactivate(req.user.sub, id);
   }
 
   @UseGuards(AuthGuard)

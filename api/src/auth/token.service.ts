@@ -6,6 +6,7 @@ import {
 import { randomBytes } from 'crypto';
 import { createRequire } from 'module';
 import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
+import { DELETED_USER_MESSAGE_AR } from '../users/account-deletion.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   hashRefreshToken,
@@ -103,6 +104,12 @@ export class TokenService {
         }
         if (!isRefreshTokenUsable(row, row?.session, now)) {
             throw new UnauthorizedException(SESSION_INVALID_MESSAGE_AR);
+        }
+        if (row.session.user?.deletedAt) {
+            // T83: deletion already revoked every session; a token
+            // presented anyway is refused with the deleted message.
+            await this.revokeSession(row.sessionId, now);
+            throw new UnauthorizedException(DELETED_USER_MESSAGE_AR);
         }
         if (!row.session.user?.isActive) {
             await this.revokeSession(row.sessionId, now);

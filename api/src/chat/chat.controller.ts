@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard.js';
 import { ChatService } from './chat.service.js';
 
@@ -6,6 +6,17 @@ import { ChatService } from './chat.service.js';
 @UseGuards(AuthGuard)
 export class ChatController {
   constructor(private chat: ChatService) {}
+
+  // T82: chat inbox (my conversations, newest first, unread counts).
+  @Get()
+  inbox(@Req() req: any, @Query() query: any) {
+    return this.chat.inbox(req.user.sub, query);
+  }
+
+  @Post(':id/read')
+  markRead(@Req() req: any, @Param('id') id: string) {
+    return this.chat.markRead(req.user.sub, id);
+  }
 
   @Post('start')
   start(@Req() req: any, @Body() body: { listingId: string }) {

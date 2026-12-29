@@ -12,6 +12,12 @@ export class UsersController {
         return this.users.me(req.user.sub);
     }
 
+    // T83: delete my account (soft delete, sessions revoked).
+    @Post('me/delete')
+    deleteMe(@Req() req: any) {
+        return this.users.deleteMe(req.user.sub);
+    }
+
     @Post('me/roles')
     addRole(@Req() req: any, @Body() body: { code: string }) {
         return this.users.addRole(req.user.sub, body.code);

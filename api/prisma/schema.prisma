@@ -37,6 +37,7 @@ model User {
   notifications        Notification[]
   pushTokens           PushToken[]
   strikes              Strike[]
+  conversationMembers  ConversationMember[]
 
   @@map("users")
 }
@@ -223,6 +224,8 @@ enum ListingStatus {
   rejected
   expired
   archived
+  // T81: owner deactivated/deleted own listing (with deletedAt set).
+  deactivated
 }
 
 enum Section {
@@ -275,6 +278,7 @@ model Listing {
   bookings      Booking[]
   favorites     Favorite[]
   reports       Report[]
+  conversations Conversation[]
 
   @@index([section, status, price])
   @@index([governorateId, section])
@@ -564,18 +568,29 @@ model Conversation {
   listingId String?              @map("listing_id") @db.Uuid
   bookingId String?              @map("booking_id") @db.Uuid
   createdAt DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  // T82: last activity (creation, then every sent message) — inbox order.
+  updatedAt DateTime             @default(now()) @map("updated_at") @db.Timestamptz
   members   ConversationMember[]
   messages  Message[]
+  // T82: inbox shows the listing summary; relation added for that join.
+  listing   Listing?             @relation(fields: [listingId], references: [id])
 
+  @@index([updatedAt])
   @@map("conversations")
 }
 
 model ConversationMember {
   conversationId String       @map("conversation_id") @db.Uuid
   userId         String       @map("user_id") @db.Uuid
+  // T82: this member read the conversation up to this instant;
+  // unread = other-party, non-blocked messages created after it.
+  lastReadAt     DateTime?    @map("last_read_at") @db.Timestamptz
   conversation   Conversation @relation(fields: [conversationId], references: [id])
+  // T82: inbox shows the other party; relation added for that join.
+  user           User         @relation(fields: [userId], references: [id])
 
   @@id([conversationId, userId])
+  @@index([userId])
   @@map("conversation_members")
 }
 
