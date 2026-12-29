@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard.js';
 import { BookingsService } from './bookings.service.js';
 
@@ -15,6 +24,12 @@ export class BookingsController {
   @Get('mine')
   mine(@Req() req: any) {
     return this.bookings.mine(req.user.sub);
+  }
+
+  // T84: seller bookings inbox (bookings on my listings).
+  @Get('seller')
+  sellerInbox(@Req() req: any, @Query() query: any) {
+    return this.bookings.sellerInbox(req.user.sub, query);
   }
 
   @Get('delegate/tasks')

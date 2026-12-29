@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard.js';
 import { UsersService } from './users.service.js';
 
@@ -10,6 +10,12 @@ export class UsersController {
     @Get('me')
     me(@Req() req: any) {
         return this.users.me(req.user.sub);
+    }
+
+    // T85: update my fullName.
+    @Patch('me')
+    updateMe(@Req() req: any, @Body() body: any) {
+        return this.users.updateMe(req.user.sub, body);
     }
 
     // T83: delete my account (soft delete, sessions revoked).

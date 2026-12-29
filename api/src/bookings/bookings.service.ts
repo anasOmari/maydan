@@ -9,6 +9,15 @@ import {
 } from '@nestjs/common';
 import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
 import { evaluateContactText } from '../core/contact-leak.policy.js';
+import {
+  browsePageMeta,
+  parseBrowsePagination,
+} from '../listings/browse-pagination.policy.js';
+import { DELETED_USER_MESSAGE_AR } from '../users/account-deletion.policy.js';
+import {
+  sellerBookingItem,
+  sellerBookingsWhere,
+} from './seller-bookings.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   COMPLETION_DISPUTED_MESSAGE_AR,
@@ -176,6 +185,60 @@ export class BookingsService {
       orderBy: { createdAt: 'desc' },
       include: { listing: true, refunds: true },
     });
+  }
+
+  /**
+   * T84 seller bookings inbox: bookings on MY listings only,
+   * newest first (id tie-break), bounded pagination reusing the
+   * T44 parser (limit cap 50, over-cap 400). Banned/deleted
+   * seller gets Arabic 403. The customer phone is never selected
+   * (privacy); listing title/status, dates and amounts included.
+   */
+  async sellerInbox(sellerId: string, query: any = {}) {
+    const seller = await this.prisma.user.findUnique({
+      where: { id: sellerId },
+      select: { isActive: true, deletedAt: true },
+    });
+    if (seller?.deletedAt) {
+      throw new ForbiddenException(DELETED_USER_MESSAGE_AR);
+    }
+    if (!seller || !seller.isActive) {
+      throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+    }
+    const pagination = parseBrowsePagination(query);
+    const where = sellerBookingsWhere(sellerId);
+    const [total, rows] = await Promise.all([
+      this.prisma.booking.count({ where }),
+      this.prisma.booking.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: pagination.skip,
+        take: pagination.limit,
+        select: {
+          id: true,
+          status: true,
+          startDate: true,
+          endDate: true,
+          guests: true,
+          quantity: true,
+          delivery: true,
+          priceSnapshot: true,
+          totalAmount: true,
+          currency: true,
+          delegateId: true,
+          createdAt: true,
+          updatedAt: true,
+          listing: {
+            select: { id: true, title: true, status: true, section: true },
+          },
+          customer: { select: { id: true, fullName: true } },
+        },
+      }),
+    ]);
+    return {
+      items: rows.map((row: any) => sellerBookingItem(row)),
+      ...browsePageMeta(pagination, total),
+    };
   }
 
   async cancelPreview(customerId: string, bookingId: string, now?: Date) {

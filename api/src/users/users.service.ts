@@ -11,8 +11,10 @@ import {
   ACCOUNT_ACTIVE_BOOKING_STATUSES,
   ACCOUNT_DELETE_ADMIN_MESSAGE_AR,
   ACCOUNT_NOT_FOUND_MESSAGE_AR,
+  DELETED_USER_MESSAGE_AR,
   accountDeletionBlockMessage,
 } from './account-deletion.policy.js';
+import { parseFullName } from './profile-update.policy.js';
 import {
   parseSelfRoleCode,
   ROLE_INVALID_MESSAGE_AR,
@@ -36,9 +38,42 @@ export class UsersService {
       id: user.id,
       phone: user.phone,
       name: user.fullName,
+      fullName: user.fullName,
       isActive: user.isActive,
       roles: user.roles.map((r) => r.role.code),
     };
+  }
+
+  /**
+   * T85: update my fullName. Trimmed, 2-80 chars, contact-leak
+   * policy applied (phone/email/link in the name -> Arabic 400,
+   * nothing stored). The user row is locked FOR UPDATE so a
+   * concurrent ban/delete either commits first and is seen here
+   * (Arabic 403), or waits. Returns the updated me().
+   */
+  async updateMe(userId: string, body: unknown) {
+    const parsed = parseFullName(body);
+    if (!parsed.ok) {
+      throw new BadRequestException(parsed.message);
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: { isActive: true, deletedAt: true },
+      });
+      if (user?.deletedAt) {
+        throw new ForbiddenException(DELETED_USER_MESSAGE_AR);
+      }
+      if (!user || !user.isActive) {
+        throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+      }
+      await tx.user.update({
+        where: { id: userId },
+        data: { fullName: parsed.fullName },
+      });
+    });
+    return this.me(userId);
   }
 
   /**

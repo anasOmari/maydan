@@ -57,6 +57,12 @@ import {
 } from './listing-deactivation.policy.js';
 import { DELETED_USER_MESSAGE_AR } from '../users/account-deletion.policy.js';
 import {
+  isListingDetailId,
+  LISTING_DETAIL_NOT_FOUND_MESSAGE_AR,
+  listingDetailItem,
+  publicListingWhere,
+} from './listing-detail.policy.js';
+import {
   browseOrderBy,
   escapeBrowseSearchText,
   parseBrowseFilters,
@@ -640,6 +646,32 @@ export class ListingsService {
         deletedAt: updated.deletedAt,
       };
     });
+  }
+
+  /**
+   * T86 public listing detail: only active + not deleted +
+   * seller active/not deleted; anything else (including a
+   * malformed id) is the same Arabic 404. Images, governorate,
+   * section and the seller verified flag included; seller phone
+   * and internal columns never leave (policy allowlist).
+   */
+  async detail(id: string) {
+    if (!isListingDetailId(id)) {
+      throw new NotFoundException(LISTING_DETAIL_NOT_FOUND_MESSAGE_AR);
+    }
+    const row = await this.prisma.listing.findFirst({
+      where: publicListingWhere(id),
+      include: {
+        governorate: true,
+        category: true,
+        images: { orderBy: { sort: 'asc' } },
+        seller: { select: { id: true, fullName: true, kycStatus: true } },
+      },
+    });
+    if (!row) {
+      throw new NotFoundException(LISTING_DETAIL_NOT_FOUND_MESSAGE_AR);
+    }
+    return listingDetailItem(row);
   }
 
   async browse(query: any) {

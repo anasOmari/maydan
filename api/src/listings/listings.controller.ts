@@ -30,6 +30,12 @@ export class ListingsController {
     return this.listings.governorates();
   }
 
+  // T86: public listing detail (active only, Arabic 404 otherwise).
+  @Get(':id')
+  detail(@Param('id') id: string) {
+    return this.listings.detail(id);
+  }
+
   @UseGuards(AuthGuard)
   @Post()
   create(@Req() req: any, @Body() body: any) {
