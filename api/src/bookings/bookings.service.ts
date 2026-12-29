@@ -18,6 +18,12 @@ import {
   sellerBookingItem,
   sellerBookingsWhere,
 } from './seller-bookings.policy.js';
+import {
+  BOOKING_DETAIL_NOT_FOUND_MESSAGE_AR,
+  bookingDetailItem,
+  isBookingDetailId,
+  isBookingParticipant,
+} from './booking-detail.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   COMPLETION_DISPUTED_MESSAGE_AR,
@@ -239,6 +245,99 @@ export class BookingsService {
       items: rows.map((row: any) => sellerBookingItem(row)),
       ...browsePageMeta(pagination, total),
     };
+  }
+
+  /**
+   * T88 booking detail: participants only (customer, listing
+   * seller, assigned delegate). Non-participants, unknown ids and
+   * malformed ids all get the same Arabic 404 (no existence
+   * leak); a banned/deleted requester gets Arabic 403 first. A
+   * stale pending_payment booking is expired (T49) before it is
+   * returned, so a dead checkout never shows as still payable —
+   * but only after the participant check, so a stranger cannot
+   * trigger state changes. Phones and gateway refs are never
+   * selected (explicit select + policy allowlist).
+   */
+  async detail(userId: string, bookingId: string, now: Date = new Date()) {
+    const requester = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { isActive: true, deletedAt: true },
+    });
+    if (requester?.deletedAt) {
+      throw new ForbiddenException(DELETED_USER_MESSAGE_AR);
+    }
+    if (!requester || !requester.isActive) {
+      throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+    }
+    if (!isBookingDetailId(bookingId)) {
+      throw new NotFoundException(BOOKING_DETAIL_NOT_FOUND_MESSAGE_AR);
+    }
+    const row: any = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      select: {
+        id: true,
+        customerId: true,
+        delegateId: true,
+        status: true,
+        startDate: true,
+        endDate: true,
+        guests: true,
+        quantity: true,
+        delivery: true,
+        priceSnapshot: true,
+        totalAmount: true,
+        currency: true,
+        createdAt: true,
+        updatedAt: true,
+        listing: {
+          select: {
+            id: true,
+            sellerId: true,
+            title: true,
+            status: true,
+            section: true,
+            price: true,
+            priceUnit: true,
+            currency: true,
+            deletedAt: true,
+            seller: { select: { id: true, fullName: true } },
+          },
+        },
+        customer: { select: { id: true, fullName: true } },
+        payments: {
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: {
+            id: true,
+            status: true,
+            amount: true,
+            escrowAmount: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        },
+        refunds: {
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: { id: true, status: true, amount: true, createdAt: true },
+        },
+      },
+    });
+    if (!row || !isBookingParticipant(row, userId)) {
+      throw new NotFoundException(BOOKING_DETAIL_NOT_FOUND_MESSAGE_AR);
+    }
+    if (isStalePending(row.status, row.createdAt, now)) {
+      const expired = await this.expireStalePendingBookings(now, {
+        id: row.id,
+      });
+      if (expired > 0) row.status = 'cancelled';
+    }
+    // No delegate relation in the schema: resolve the name by id.
+    const delegate = row.delegateId
+      ? await this.prisma.user.findUnique({
+          where: { id: row.delegateId },
+          select: { id: true, fullName: true },
+        })
+      : null;
+    return bookingDetailItem(row, delegate);
   }
 
   async cancelPreview(customerId: string, bookingId: string, now?: Date) {

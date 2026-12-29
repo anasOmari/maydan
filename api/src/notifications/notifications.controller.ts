@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard.js';
 import { NotificationsService } from './notifications.service.js';
 
@@ -7,9 +16,16 @@ import { NotificationsService } from './notifications.service.js';
 export class NotificationsController {
   constructor(private notifications: NotificationsService) {}
 
+  // T89: paginated inbox with unreadCount (same shape as the
+  // other inboxes; no client consumed the old fixed-50 array).
   @Get('mine')
-  mine(@Req() req: any) {
-    return this.notifications.mine(req.user.sub);
+  mine(@Req() req: any, @Query() query: any) {
+    return this.notifications.mine(req.user.sub, query);
+  }
+
+  @Post('read-all')
+  readAll(@Req() req: any) {
+    return this.notifications.markAllRead(req.user.sub);
   }
 
   @Post(':id/read')

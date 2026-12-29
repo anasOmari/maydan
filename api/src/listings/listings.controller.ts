@@ -30,6 +30,14 @@ export class ListingsController {
     return this.listings.governorates();
   }
 
+  // T87: owner listings inbox, all statuses. Declared before
+  // ':id' so "mine" is never captured as a listing id.
+  @UseGuards(AuthGuard)
+  @Get('mine')
+  mine(@Req() req: any, @Query() query: any) {
+    return this.listings.mine(req.user.sub, query);
+  }
+
   // T86: public listing detail (active only, Arabic 404 otherwise).
   @Get(':id')
   detail(@Param('id') id: string) {

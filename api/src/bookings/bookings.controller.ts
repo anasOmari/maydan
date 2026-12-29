@@ -37,6 +37,14 @@ export class BookingsController {
     return this.bookings.delegateTasks(req.user.sub);
   }
 
+  // T88: booking detail for participants only (customer, listing
+  // seller, or delegate). Declared after mine/seller/delegate/tasks
+  // so those literal routes are never captured as a booking id.
+  @Get(':id')
+  detail(@Req() req: any, @Param('id') id: string) {
+    return this.bookings.detail(req.user.sub, id);
+  }
+
   @Post(':id/assign-delegate')
   assignDelegate(
     @Req() req: any,

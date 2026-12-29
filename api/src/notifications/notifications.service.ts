@@ -6,7 +6,19 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { BANNED_USER_MESSAGE_AR } from '../admin/user-ban.policy.js';
+import {
+  browsePageMeta,
+  parseBrowsePagination,
+} from '../listings/browse-pagination.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { DELETED_USER_MESSAGE_AR } from '../users/account-deletion.policy.js';
+import {
+  isNotificationId,
+  myNotificationsWhere,
+  myUnreadNotificationsWhere,
+  NOTIFICATION_NOT_FOUND_MESSAGE_AR,
+  notificationItem,
+} from './notifications-inbox.policy.js';
 import { FcmService } from './fcm.service.js';
 import {
   isAtPushTokenLimit,
@@ -57,19 +69,100 @@ export class NotificationsService {
     return notification;
   }
 
-  async mine(userId: string) {
-    return this.prisma.notification.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
+  /** T89: banned/deleted callers get Arabic 403 on every inbox op. */
+  private async assertActiveUser(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { isActive: true, deletedAt: true },
     });
+    if (user?.deletedAt) {
+      throw new ForbiddenException(DELETED_USER_MESSAGE_AR);
+    }
+    if (!user || !user.isActive) {
+      throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+    }
   }
 
-  async markRead(userId: string, id: string) {
-    return this.prisma.notification.updateMany({
-      where: { id, userId },
-      data: { readAt: new Date() },
+  /**
+   * T89 paginated inbox: my notifications only, newest first (id
+   * tie-break), bounded pagination reusing the T44 parser, plus
+   * unreadCount for the badge. Same {items,page,limit,total,
+   * totalPages,hasMore} shape as browse/chat/seller-bookings.
+   */
+  async mine(userId: string, query: any = {}) {
+    await this.assertActiveUser(userId);
+    const pagination = parseBrowsePagination(query);
+    const where = myNotificationsWhere(userId);
+    const [total, unreadCount, rows] = await Promise.all([
+      this.prisma.notification.count({ where }),
+      this.prisma.notification.count({
+        where: myUnreadNotificationsWhere(userId),
+      }),
+      this.prisma.notification.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: pagination.skip,
+        take: pagination.limit,
+        select: {
+          id: true,
+          type: true,
+          title: true,
+          body: true,
+          readAt: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+    return {
+      items: rows.map((row: any) => notificationItem(row)),
+      unreadCount,
+      ...browsePageMeta(pagination, total),
+    };
+  }
+
+  /** T89: mark only MY unread notifications read; others untouched. */
+  async markAllRead(userId: string, now: Date = new Date()) {
+    await this.assertActiveUser(userId);
+    const result = await this.prisma.notification.updateMany({
+      where: myUnreadNotificationsWhere(userId),
+      data: { readAt: now },
     });
+    return { count: result.count, unreadCount: 0 };
+  }
+
+  /**
+   * T89 owner-only mark-read: unknown, someone else's, or
+   * malformed id is the same Arabic 404. Idempotent — the
+   * conditional update only matches still-unread rows, so the
+   * original readAt is preserved on repeats.
+   */
+  async markRead(userId: string, id: string, now: Date = new Date()) {
+    await this.assertActiveUser(userId);
+    if (!isNotificationId(id)) {
+      throw new NotFoundException(NOTIFICATION_NOT_FOUND_MESSAGE_AR);
+    }
+    await this.prisma.notification.updateMany({
+      where: { id, userId, readAt: null },
+      data: { readAt: now },
+    });
+    const row = await this.prisma.notification.findFirst({
+      where: { id, userId },
+      select: {
+        id: true,
+        type: true,
+        title: true,
+        body: true,
+        readAt: true,
+        createdAt: true,
+      },
+    });
+    if (!row) {
+      throw new NotFoundException(NOTIFICATION_NOT_FOUND_MESSAGE_AR);
+    }
+    const unreadCount = await this.prisma.notification.count({
+      where: myUnreadNotificationsWhere(userId),
+    });
+    return { ...notificationItem(row), unreadCount };
   }
 
   /**

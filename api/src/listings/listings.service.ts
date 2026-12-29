@@ -67,6 +67,11 @@ import {
   escapeBrowseSearchText,
   parseBrowseFilters,
 } from './browse-filters.policy.js';
+import {
+  myListingItem,
+  myListingsWhere,
+  parseMyListingsStatus,
+} from './my-listings.policy.js';
 
 const SECTIONS = ['tourism', 'farm', 'market'];
 const PRICE_UNITS: Record<string, string> = {
@@ -646,6 +651,70 @@ export class ListingsService {
         deletedAt: updated.deletedAt,
       };
     });
+  }
+
+  /**
+   * T87 owner listings inbox: ALL of my listings in every status
+   * (including deactivated, with deletedAt), newest first (id
+   * tie-break), bounded pagination reusing the T44 parser and an
+   * optional validated ?status= filter. Banned/deleted seller
+   * gets Arabic 403. Internal moderation/search columns are never
+   * selected (explicit select + policy allowlist).
+   */
+  async mine(sellerId: string, query: any = {}) {
+    const seller = await this.prisma.user.findUnique({
+      where: { id: sellerId },
+      select: { isActive: true, deletedAt: true },
+    });
+    if (seller?.deletedAt) {
+      throw new ForbiddenException(DELETED_USER_MESSAGE_AR);
+    }
+    if (!seller || !seller.isActive) {
+      throw new ForbiddenException(BANNED_USER_MESSAGE_AR);
+    }
+    const pagination = parseBrowsePagination(query);
+    const status = parseMyListingsStatus(query);
+    const where = myListingsWhere(sellerId, status);
+    const [total, rows] = await Promise.all([
+      this.prisma.listing.count({ where }),
+      this.prisma.listing.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: pagination.skip,
+        take: pagination.limit,
+        select: {
+          id: true,
+          section: true,
+          title: true,
+          description: true,
+          price: true,
+          previousPrice: true,
+          priceUnit: true,
+          currency: true,
+          status: true,
+          isVerified: true,
+          locationText: true,
+          latitude: true,
+          longitude: true,
+          expiresAt: true,
+          createdAt: true,
+          updatedAt: true,
+          deletedAt: true,
+          governorate: {
+            select: { id: true, nameAr: true, nameEn: true },
+          },
+          category: { select: { id: true, section: true, nameAr: true } },
+          images: {
+            orderBy: [{ sort: 'asc' }, { id: 'asc' }],
+            select: { id: true, url: true, sort: true },
+          },
+        },
+      }),
+    ]);
+    return {
+      items: rows.map((row: any) => myListingItem(row)),
+      ...browsePageMeta(pagination, total),
+    };
   }
 
   /**
